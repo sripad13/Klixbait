@@ -2,7 +2,7 @@
 
 Privacy-first web analytics with live visitor activity and first-class click/scroll heatmaps.
 
-> Status: foundation scaffold — not production-ready yet. The collection API, SDK contract and deployment resources are being established before dashboard and heatmap UI work.
+> Status: early foundation — not production-ready. The browser SDK, validated ingestion endpoint and dashboard UI preview are committed. Queue processing, persistence, real data wiring, heatmaps and production hardening remain.
 
 ## Product principles
 - Cookieless collection by default; no fingerprinting or persistent cross-session identity.
@@ -13,6 +13,7 @@ Privacy-first web analytics with live visitor activity and first-class click/scr
 - Separate customer metadata from high-volume event storage.
 
 ## Repository layout
+- `apps/dashboard`: responsive React dashboard preview (currently sample data only).
 - `apps/ingest`: Cloudflare Worker collection API.
 - `packages/tracker`: lightweight browser SDK.
 - `docs`: architecture, event schema, privacy and deployment notes.
