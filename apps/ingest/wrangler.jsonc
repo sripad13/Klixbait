@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "klixbait-ingest",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-03-20",
+  "observability": { "enabled": true },
+  "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
+}
