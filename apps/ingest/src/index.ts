@@ -1,5 +1,6 @@
-export interface Env { EVENTS_QUEUE: Queue<EventMessage>; ALLOWED_ORIGINS?: string }
+export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; ALLOWED_ORIGINS?: string }
 type EventMessage = { v: 1; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string; userAgent: string };
+type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 function corsHeaders(origin: string, env: Env): HeadersInit {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -46,8 +47,10 @@ export default {
     if (!Array.isArray(body.events) || body.events.length < 1 || body.events.length > 20) return json({ error: "Expected 1–20 events" }, 400, cors);
     if (!body.events.every(event => validEvent(event, origin))) return json({ error: "Invalid event schema or page origin" }, 400, cors);
     const now = Date.now(); const userAgent = (request.headers.get("user-agent") || "").slice(0, 500);
-    const messages = body.events.map(event => ({ ...event, receivedAt: now, origin, userAgent }));
-    try { await env.EVENTS_QUEUE.sendBatch(messages.map(body => ({ body }))); }
+    const messages: EventMessage[] = body.events.map(event => ({ ...event, receivedAt: now, origin, userAgent }));
+    // One Queue message per HTTP batch keeps Queue operation costs low.
+    // The processor must unpack events and handle each event idempotently.
+    try { await env.EVENTS_QUEUE.send({ schemaVersion: 1, events: messages }); }
     catch { return json({ error: "Temporarily unable to accept events" }, 503, cors); }
     return json({ accepted: messages.length }, 202, cors);
   }
