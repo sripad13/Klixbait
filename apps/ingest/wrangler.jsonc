@@ -4,5 +4,14 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-03-20",
   "observability": { "enabled": true },
-  "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
+  "queues": {
+    "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }],
+    "consumers": [{
+      "queue": "klixbait-events",
+      "max_batch_size": 10,
+      "max_batch_timeout": 5,
+      "max_retries": 5,
+      "dead_letter_queue": "klixbait-events-dlq"
+    }]
+  }
 }
