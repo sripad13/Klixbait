@@ -1,31 +1,28 @@
-# Klixbait
+# Kliqbait
 
-Privacy-first web analytics with live visitor activity and first-class click/scroll heatmaps.
+Privacy-first web analytics built for traffic, behaviour, conversions and the AI-driven web.
 
-> Status: early foundation — not production-ready. The browser SDK, validated ingestion endpoint and dashboard UI preview are committed. Queue processing, persistence, real data wiring, heatmaps and production hardening remain.
+> Status: early foundation — not production-ready. The repository contains a lightweight browser SDK, a validated Cloudflare ingestion endpoint and a dashboard preview. Durable processing, analytics queries, visitor profiles, heatmaps and production hardening are still being built.
 
 ## Product principles
-- Cookieless collection by default; no fingerprinting or persistent cross-session identity.
-- Advanced tracking must be explicitly configured and consent-aware.
-- Small, dependency-free browser tracker.
-- Live analytics and click/scroll heatmaps as core product features.
-- Never collect form values, passwords, keystrokes or raw page text.
+- Privacy-first collection, without fingerprinting.
+- Configurable pseudonymous visitor identity, with a clear consent/privacy model.
+- Lightweight tracker, with optional modules.
+- Live analytics, individual visitor timelines and click/scroll heatmaps as core features.
+- Never collect form values, passwords, typed text, keystrokes or raw page text.
+- AI referral and crawler analytics, with evidence-based distinctions between visits and citations.
 - Separate customer metadata from high-volume event storage.
 
+## Product areas
+Overview, Realtime, Traffic, Visitors, Heatmaps, Journeys, Goals & Funnels, Revenue, Audience, AI Insights and Settings.
+
 ## Repository layout
-- `apps/dashboard`: responsive React dashboard preview (currently sample data only).
+- `apps/dashboard`: React dashboard preview.
 - `apps/ingest`: Cloudflare Worker collection API.
 - `packages/tracker`: lightweight browser SDK.
 - `docs`: architecture, event schema, privacy and deployment notes.
 
-## Current milestone
-1. Define the event contract and SDK.
-2. Validate and queue events at the Cloudflare edge.
-3. Add a durable event processor and analytics store.
-4. Build dashboard, realtime transport and heatmap capture/aggregation.
-5. Add production hardening, consent controls, deletion/export and billing.
-
-## Local development
+## Development
 Requires Node.js 20+ and pnpm.
 
 ```sh
@@ -35,19 +32,10 @@ pnpm --filter @klixbait/ingest dev
 pnpm --filter @klixbait/tracker build
 ```
 
-The ingestion Worker expects a Cloudflare Queue binding named `EVENTS_QUEUE`. Create the queue and configure the producer/consumer before deploying. See [deployment](docs/deployment.md).
+The ingestion Worker uses a Cloudflare Queue binding named `EVENTS_QUEUE`. See [deployment](docs/deployment.md).
 
-## Install the tracker (after the ingest endpoint is deployed)
-```html
-<script
-  defer
-  src="https://cdn.example.com/klixbait.js"
-  data-site="YOUR_SITE_ID"
-  data-endpoint="https://ingest.example.com/v1/collect"
-></script>
-```
-
-Do not add this to the test website until a real site ID and deployed ingestion endpoint exist. Keep the existing GA4 tag during validation.
+## Tracker installation
+Do not install on production/test sites until site registration, data retention, consent/identity settings and the deployed endpoint are verified. Keep any existing analytics tag during validation.
 
 ## Security
-Never commit API keys, Cloudflare tokens, private customer data or production secrets. Configure secrets through the Cloudflare dashboard or Wrangler secrets.
+Never commit API keys, Cloudflare tokens, private customer data or production secrets. Configure secrets through Cloudflare dashboard or Wrangler secrets.
