@@ -1,35 +1,50 @@
-# Kliqbait architecture
+# Kliqbaits architecture
 
 ## Data flow
-Browser SDK → Cloudflare ingestion Worker → Cloudflare Queue → event processor → ClickHouse. D1 stores site configuration, membership, goals and product metadata. R2 stores approved snapshots/exports. Durable Objects support realtime fan-out.
+Browser SDK → Cloudflare ingestion Worker → Cloudflare Queue → event processor → ClickHouse.
+Payment provider webhook → dedicated authenticated webhook Worker → signature verification/replay protection → commerce Queue → commerce processor → ClickHouse.
+D1 stores site configuration, membership, integration configuration references, goals and product metadata. R2 stores approved exports/snapshots. Durable Objects support realtime fan-out.
 
 ## Product services
-- Dashboard: reporting, visitor profiles, realtime, journeys, goals, revenue and heatmaps.
+- Dashboard: reporting, visitor profiles, realtime, journeys, goals, revenue attribution and heatmaps.
 - Management API: authenticated configuration and reporting API.
-- Ingestion: public, tightly validated event endpoint.
-- Processor: Queue consumer; enriches, deduplicates and writes events to ClickHouse.
+- Browser ingestion: public, tightly validated event endpoint.
+- Payment webhook ingress: provider-specific signature verification, timestamp/replay protection, idempotency and strict payload allowlisting.
+- Analytics processor: Queue consumer; enriches, deduplicates and writes browser events to ClickHouse.
+- Commerce processor: normalizes authoritative payment lifecycle events, deduplicates provider retries and writes immutable commerce events to ClickHouse.
 - Realtime: WebSocket fan-out for live activity.
 - Tracker: dependency-free core plus optional modules.
 
-## Visitor analytics requirements (design before production schema)
+## Visitor analytics requirements
 - Session-scoped identifier by default.
 - Configurable pseudonymous visitor identifier for repeat-visit profiles, subject to site privacy/consent configuration.
-- Visitor profile aggregates: first/last seen, visit/session count, pageviews, measured active time, interactions, conversions and optional revenue.
+- Visitor profile aggregates: first/last seen, visit/session count, pageviews, measured active time, interactions, conversions and optional attributed revenue.
 - Session timeline: ordered pageviews and events, source/UTM attribution, page-level active time and scroll depth.
 - Identity reset and deletion controls; avoid collecting or exposing direct identifiers by default.
 - Active time uses visibility and activity signals, heartbeat and idle detection; elapsed tab-open time is not equivalent to active engagement.
 
+## Revenue attribution
+- Browser checkout/purchase events are funnel diagnostics only; they are not authoritative proof of payment.
+- Payment success, refunds, disputes and subscription lifecycle events come from verified server-side provider events.
+- Pass a safe Kliqbaits checkout association key/session reference through provider metadata where supported; never join via billing email or other payment PII.
+- Keep first-touch and last-non-direct attribution touchpoints independently.
+- Report gross sales, discounts, tax, shipping, refunds, chargebacks and net revenue separately.
+- Store original amount in integer minor units with ISO 4217 currency; convert for reporting only with a timestamped, disclosed FX rate.
+- Provider + account + provider event ID is the webhook idempotency key. Handle retries and out-of-order delivery.
+- Start with Stripe adapter, then Paddle. Keep provider-specific parsing behind a normalized commerce event interface.
+
 ## Initial privacy model
 - No fingerprinting.
-- Never capture input values, passwords, typed text, keystrokes or raw page content.
+- Never capture input values, passwords, typed text, keystrokes, payment form values or raw page content.
 - Site allowlist and origin validation are required.
 - Cookieless does not automatically mean consent-exempt; customers remain responsible for legal basis and consent configuration.
+- Do not store unrestricted raw webhook bodies, payment credentials or billing contact details in analytics storage.
 
 ## Heatmaps
-Click events should record normalised coordinates, viewport/document dimensions, scroll offset, device class and page-layout version. Scroll maps aggregate depth/reach. Exclude sensitive elements and never collect arbitrary DOM text. Attention estimates must be labelled as estimates, not eye tracking.
+Click events should record normalized coordinates, viewport/document dimensions, scroll offset, device class and page-layout version. Scroll maps aggregate depth/reach. Exclude sensitive elements and never collect arbitrary DOM text. Attention estimates must be labelled as estimates, not eye tracking.
 
 ## AI traffic
 Classify observed AI referrals and known crawler user agents separately. A crawler visit alone cannot establish that a page was cited in an AI response.
 
 ## Storage boundary
-High-volume event data belongs in ClickHouse, not D1. Queue delivery is at-least-once; event IDs and downstream deduplication are required.
+High-volume browser and commerce event data belongs in ClickHouse, not D1. D1 stores configuration and integration metadata. Queue delivery is at-least-once; stable event IDs and downstream deduplication are required. Use separate queues or clearly isolated message types for browser analytics and commerce ingestion.
