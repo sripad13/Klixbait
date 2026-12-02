@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, CalendarDays, ChevronDown, ChevronRight, Globe2, LayoutDashboard, Link2, Radio, Search, Settings, Sparkles, Users, X } from "lucide-react";
+import { ArrowUpRight, Bell, CalendarDays, ChevronDown, ChevronRight, Globe2, Link2, Settings, Sparkles } from "lucide-react";
 
 const points=[34,42,38,52,48,58,46,62,56,68,59,73,66,78,69,82,74,88,76,92,84,96,82,91,78,86,73,89,80,94];
 const pages=[["/fpl-tips-gw15","962,441"],["/man-united-transfer-news","721,830"],["/f1-abu-dhabi-qualifying","518,209"],["/barcelona-injury-update","412,118"],["/premier-league-table","398,004"]];
