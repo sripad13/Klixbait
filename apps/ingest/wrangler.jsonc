@@ -4,5 +4,6 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-03-20",
   "observability": { "enabled": true },
+  "previews": {},
   "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
 }
