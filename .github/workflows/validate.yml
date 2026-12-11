@@ -24,8 +24,15 @@ jobs:
             const fs = require("fs"), path = require("path");
             const read = f => JSON.parse(fs.readFileSync(f, "utf8").replace(/^\s*\/\/.*$/gm, ""));
             const root = read("wrangler.jsonc"), app = read("apps/ingest/wrangler.jsonc");
-            if (path.resolve(root.main) !== path.resolve("apps/ingest", app.main)) throw new Error("main differs");
+            // Paths are relative to each file; compare where they point, then the rest as-is.
+            const same = (a, b) => path.resolve(a) === path.resolve("apps/ingest", b);
+            if (!same(root.main, app.main)) throw new Error("main differs");
             delete root.main; delete app.main;
+            for (const [i, d] of (root.d1_databases || []).entries()) {
+              const other = (app.d1_databases || [])[i] || {};
+              if (!same(d.migrations_dir, other.migrations_dir)) throw new Error("migrations_dir differs");
+              delete d.migrations_dir; delete other.migrations_dir;
+            }
             if (JSON.stringify(root) !== JSON.stringify(app)) throw new Error("wrangler.jsonc differs from apps/ingest/wrangler.jsonc");
           '
       - run: pnpm --filter @klixbait/tracker typecheck

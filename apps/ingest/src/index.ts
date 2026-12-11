@@ -1,6 +1,7 @@
-export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; ALLOWED_ORIGINS?: string }
+import { consume } from "./consume.ts";
+export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ALLOWED_ORIGINS?: string }
 type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string; userAgent: string };
-type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
+export type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 function isAllowed(origin: string, env: Env): boolean {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -57,5 +58,6 @@ export default {
     try { await env.EVENTS_QUEUE.send({ schemaVersion: 1, events: messages }); }
     catch { return json({ error: "Temporarily unable to accept events" }, 503, cors); }
     return json({ accepted: messages.length }, 202, cors);
-  }
+  },
+  queue: (batch: MessageBatch<EventBatchMessage>, env: Env) => consume(batch, env),
 };

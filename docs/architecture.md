@@ -48,3 +48,10 @@ Classify observed AI referrals and known crawler user agents separately. A crawl
 
 ## Storage boundary
 High-volume browser and commerce event data belongs in ClickHouse, not D1. D1 stores configuration and integration metadata. Queue delivery is at-least-once; stable event IDs and downstream deduplication are required. Use separate queues or clearly isolated message types for browser analytics and commerce ingestion.
+
+### Interim: browser events in D1 (decided 2026-12-11)
+Until volume justifies ClickHouse (no free tier; Basic starts around $66/month), browser events are written to the D1 database `kliqbaits-events` (`apps/ingest/migrations`). This keeps the whole pipeline on the Workers Free plan for the first site.
+- The queue consumer lives in the ingest Worker (`apps/ingest/src/consume.ts`) and writes each queue message in one transaction with `INSERT OR IGNORE` on `(site_id, event_id)`, so redeliveries are harmless. Failed messages retry 3 times, then go to `klixbait-events-dlq`.
+- Columns match `infra/clickhouse/schema-draft.sql`, so moving means swapping the write in `consume.ts` and copying existing rows.
+- Move to ClickHouse when any of these is near: D1 database size limit (500 MB Free / 10 GB Paid), 100,000 rows written per day on Free (each event writes about 2 rows), 10,000 Queue operations per day on Free (3 per HTTP batch), or more than a few sites.
+- Commerce events stay out of D1; they wait for the ClickHouse move.
