@@ -1,0 +1,15 @@
+// Mirror of apps/ingest/wrangler.jsonc for Cloudflare Preview builds.
+// Workers Builds runs `npx wrangler preview` from the repo root and ignores the
+// custom Preview command, so Wrangler needs a config here. Production deploys
+// pass --config apps/ingest/wrangler.jsonc and never read this file.
+// Keep it identical to apps/ingest/wrangler.jsonc apart from "main";
+// CI fails if the two differ.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "klixbait-ingest",
+  "main": "apps/ingest/src/index.ts",
+  "compatibility_date": "2025-03-20",
+  "observability": { "enabled": true },
+  "previews": {},
+  "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
+}

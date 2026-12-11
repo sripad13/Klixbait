@@ -18,6 +18,16 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Root wrangler.jsonc mirrors apps/ingest
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const read = f => JSON.parse(fs.readFileSync(f, "utf8").replace(/^\s*\/\/.*$/gm, ""));
+            const root = read("wrangler.jsonc"), app = read("apps/ingest/wrangler.jsonc");
+            if (path.resolve(root.main) !== path.resolve("apps/ingest", app.main)) throw new Error("main differs");
+            delete root.main; delete app.main;
+            if (JSON.stringify(root) !== JSON.stringify(app)) throw new Error("wrangler.jsonc differs from apps/ingest/wrangler.jsonc");
+          '
       - run: pnpm --filter @klixbait/tracker typecheck
       - run: pnpm --filter @klixbait/ingest typecheck
       - run: pnpm --filter @klixbait/dashboard typecheck
