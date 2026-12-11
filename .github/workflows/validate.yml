@@ -16,7 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --no-frozen-lockfile
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @klixbait/tracker typecheck
       - run: pnpm --filter @klixbait/ingest typecheck
       - run: pnpm --filter @klixbait/dashboard typecheck
