@@ -10,6 +10,8 @@
   "main": "apps/ingest/src/index.ts",
   "compatibility_date": "2025-03-20",
   "observability": { "enabled": true },
-  "previews": { "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events-preview" }] } },
+  // In config, not the dashboard: `wrangler deploy` deletes dashboard-only vars.
+  "vars": { "ALLOWED_ORIGINS": "https://work.falsewinger.com" },
+  "previews": { "vars": { "ALLOWED_ORIGINS": "https://work.falsewinger.com" }, "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events-preview" }] } },
   "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
 }

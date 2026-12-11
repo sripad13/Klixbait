@@ -30,6 +30,7 @@ jobs:
           '
       - run: pnpm --filter @klixbait/tracker typecheck
       - run: pnpm --filter @klixbait/ingest typecheck
+      - run: pnpm --filter @klixbait/ingest test
       - run: pnpm --filter @klixbait/dashboard typecheck
       - run: pnpm --filter @klixbait/tracker build
       - run: pnpm --filter @klixbait/dashboard build
