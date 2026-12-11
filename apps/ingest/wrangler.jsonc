@@ -4,5 +4,13 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-03-20",
   "observability": { "enabled": true },
-  "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }] }
+  // In config, not the dashboard: `wrangler deploy` deletes dashboard-only vars.
+  "vars": { "ALLOWED_ORIGINS": "https://work.falsewinger.com" },
+  "previews": { "vars": { "ALLOWED_ORIGINS": "https://work.falsewinger.com" }, "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events-preview" }] } },
+  "d1_databases": [{ "binding": "DB", "database_name": "kliqbaits-events", "database_id": "fbb9dc43-fc18-4700-8403-91b6d968119f", "migrations_dir": "migrations" }],
+  "queues": {
+    "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events" }],
+    // Consumers never run in Previews; only production processes the queue.
+    "consumers": [{ "queue": "klixbait-events", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3, "dead_letter_queue": "klixbait-events-dlq" }]
+  }
 }

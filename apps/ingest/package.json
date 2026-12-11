@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "typecheck": "tsc -p tsconfig.json --noEmit" },
-  "devDependencies": { "@cloudflare/workers-types": "^4.20250320.0", "typescript": "^5.8.3", "wrangler": "^4.12.0" }
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250320.0",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.135.0"
+  }
 }
