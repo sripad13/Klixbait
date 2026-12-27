@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Globe as GlobeIcon, Link2, LocateFixed, Map as MapIcon, Maximize, Minimize, Minus, Monitor, Moon, PanelRight, Plus, RotateCw, Search, Smartphone, Sparkles, Sun, Users, Volume2, VolumeX, X, ExternalLink } from "lucide-react";
-import { Avatar } from "./Avatar";
 import { countryName, Flag } from "./Flag";
 import { useDark } from "../prefs";
 import { SAMPLE, useVisitors, type LiveVisitor } from "../data";
@@ -67,7 +66,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
   const canFull = document.fullscreenEnabled;
 
   return <div className={"rt" + (panel ? "" : " wide")} ref={root}>
-    <header className="rt-top">
+    <header className="rt-top night">
       <button className="ib line" onClick={onBack} aria-label="Back to overview"><ArrowLeft /></button>
       <h1>Live</h1><span className="rt-site">{site}</span>{SAMPLE && <span className="sample">Sample data</span>}
       <div className="rt-tools">
@@ -98,7 +97,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
           <button className="ib" aria-label="Reset view" title="Reset view" onClick={() => { globe.current?.reset(); setSelectedId(undefined); }}><LocateFixed /></button>
         </div>
         {selected && <aside className="card" aria-label={`Visitor in ${selected.place}`}>
-          <div className="card-head"><span className="face-wrap"><Avatar id={selected.id} /><Flag cc={selected.cc} /></span><div><strong>{selected.place}</strong><span>{selected.city ? countryName(selected.cc) : "City unknown"}{selected.tz && `, ${clock(selected.tz, now)} there`}</span></div><button className="ib" aria-label="Close" onClick={() => setSelectedId(undefined)}><X /></button></div>
+          <div className="card-head"><span className="origin"><Flag cc={selected.cc} /></span><div><strong>{selected.place}</strong><span>{selected.city ? countryName(selected.cc) : "City unknown"}{selected.tz && `, ${clock(selected.tz, now)} there`}</span></div><button className="ib" aria-label="Close" onClick={() => setSelectedId(undefined)}><X /></button></div>
           <dl><div><dt>Came from</dt><dd>{selected.source}</dd></div><div><dt>Device</dt><dd>{selected.device[0]!.toUpperCase() + selected.device.slice(1)}</dd></div><div><dt>On site</dt><dd>{span(now - selected.trail[0]!.at)}</dd></div></dl>
           <ol>{selected.trail.slice(-4).reverse().map((t, i) => <li key={t.at + t.path} className={i ? "" : "cur"}><span>{t.path}</span><time>{ago(now - t.at)}</time></li>)}</ol>
         </aside>}
@@ -113,13 +112,13 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
       <div className="list" role="tabpanel" aria-label={tab}>
         {shown.length === 0 && <p className="none">{!loaded ? "Loading visitors" : visitors.length ? "No one matches right now. Clear the search or country to see everyone." : "No one has been on the site in the last 10 minutes. New visitors appear here within a few seconds."}</p>}
         {tab === "Visitors" && shown.map(v => { const Kind = KIND[v.kind as keyof typeof KIND] ?? Link2, Device = v.device !== "desktop" ? Smartphone : Monitor; return <button key={v.id} className="row" aria-current={v.id === selectedId} onClick={() => select(v)}>
-          <span className="face-wrap"><Avatar id={v.id} /><Flag cc={v.cc} /></span>
+          <span className="origin"><Flag cc={v.cc} /></span>
           <span className="who"><span><strong>{v.place}</strong> {v.source}</span><small>{pageOf(v)}</small></span>
           <span className="meta"><span><Kind /><Device /></span><small>{ago(now - lastSeen(v))}</small></span><ChevronRight className="go" />
         </button>; })}
         {tab === "Pages" && pages.map(([p, n]) => <button key={p} className="row page" onClick={() => { setQuery(p); setTab("Visitors"); }}><i style={{ width: `${n / pages[0]![1] * 100}%` }} /><span>{p}</span><b>{n}</b></button>)}
         {tab === "Activity" && activity.map(a => <button key={a.v.id + a.at + a.path} className="row" onClick={() => select(a.v)}>
-          <span className="face-wrap"><Avatar id={a.v.id} /><Flag cc={a.v.cc} /></span>
+          <span className="origin"><Flag cc={a.v.cc} /></span>
           <span className="who"><span><strong>{a.v.place}</strong> {a.first ? `arrived from ${a.v.source}` : "opened a page"}</span><small>{a.path}</small></span><span className="meta"><small>{ago(now - a.at)}</small></span>
         </button>)}
         {tab === "Clocks" && clocks.map(([k, n]) => { const [city, cc, tz] = k.split("|") as [string, string, string]; const time = clock(tz, now), h = Number(time.slice(0, 2)), Icon = h >= 6 && h < 18 ? Sun : Moon; return <div key={k} className="row"><Flag cc={cc} /><span className="who"><strong>{city}</strong><small>{n === 1 ? "1 visitor" : `${n} visitors`}</small></span><Icon className="daytime" /><time className="big">{time}</time></div>; })}

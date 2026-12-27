@@ -5,7 +5,7 @@ export type Report = {
   from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null;
   series: { t: number; visits: number; views: number }[];
   /** Visits per web address: one entry unless other sites are reported inside this one. */ sites: Count[];
-  sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
+  sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number; /** as the page calls itself; missing in the 12-month view */ title?: string | null })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
 };
 export type LiveVisitor = { id: string; city: string | null; cc: string | null; lat: number | null; lng: number | null; tz: string | null; source: string; kind: string; device: string; trail: { path: string; at: number }[] };
 export type Reading = { n: number; scroll: number | null; /** share of views that got at least 75% down the page */ most: number | null; seconds: number | null };

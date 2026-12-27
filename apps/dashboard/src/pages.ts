@@ -1,6 +1,6 @@
 // Page names are a path ("/football/story/"), or address + path for a site shown inside another.
 const split = (name: string) => { const i = name.indexOf("/"); return { host: name.slice(0, i), folder: name.slice(i + 1).split("/")[0] ?? "" }; };
-const SMALL = new Set(["ipl", "f1", "ucl", "pl", "ai", "fpl"]);
+const LITTLE = new Set(["the", "of", "a", "and", "to", "in", "with"]), SMALL = new Set(["ipl", "f1", "ucl", "pl", "ai", "fpl"]);
 const title = (s: string) => s.split("-").map((w, i) => SMALL.has(w) ? w.toUpperCase() : i ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 export type Category = { key: string; label: string; n: number };
 
@@ -20,4 +20,11 @@ const decode = (s: string) => { try { return decodeURIComponent(s); } catch { re
 /** Every word must appear; "ipl room" finds /ipl-auction/room-x4zbf. */
 export const matches = (name: string, query: string) => { const n = decode(name).toLowerCase(); return query.toLowerCase().split(/\s+/).every(w => n.includes(w)); };
 /** "games.thesportzine.com/solo-run/" is "Solo Run". */
-export const gameName = (name: string) => { const { host, folder } = split(name); return folder ? decode(folder).split("-").map(title).join(" ") : host || name; };
+export const gameName = (name: string) => { const { host, folder } = split(name); return folder ? decode(folder).split("-").map((w, i) => i && LITTLE.has(w) ? w : title(w)).join(" ") : host || name; };
+
+/** What people call a page: its own title without the site's name, or its address in words. */
+export function pageLabel(name: string, pageTitle?: string | null): string {
+  const own = pageTitle?.split(/\s+[|\u2013\u2014]\s+/)[0]?.trim(); if (own) return own;
+  const i = name.indexOf("/"), host = name.slice(0, i), last = name.slice(i).split("/").filter(Boolean).pop();
+  return last ? title(decode(last).replace(/-\d{3,}$/, "")) : host || "Home page";
+}

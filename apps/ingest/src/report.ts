@@ -27,7 +27,7 @@ export async function report(db: D1Database, sites: string[], days: number, offs
     run(`SELECT CAST((received_at - ?2) / ?4 AS INTEGER) AS i, count(DISTINCT session_id) AS visits, sum(event_type = 'pageview') AS views ${where} GROUP BY 1`, from, to, step),
     run(`${visits}SELECT coalesce(source, 'Direct') AS name, coalesce(source_kind, 'direct') AS kind, count(*) AS n FROM v GROUP BY 1, 2 ORDER BY n DESC, name LIMIT 50`),
     run(top("campaign")),
-    run(`SELECT ${PAGE} AS name, count(*) AS n, count(DISTINCT session_id) AS visits ${where} AND event_type = 'pageview' GROUP BY 1 ORDER BY n DESC, name LIMIT 1000`),
+    run(`SELECT ${PAGE} AS name, count(*) AS n, count(DISTINCT session_id) AS visits, max(page_title) AS title ${where} AND event_type = 'pageview' GROUP BY 1 ORDER BY n DESC, name LIMIT 1000`),
     run(top("page")),
     run(`SELECT event_name AS name, count(*) AS n ${where} AND event_type = 'custom' GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),
     run(`WITH x AS (SELECT session_id, max(client_ts), ${PAGE} AS page ${where} AND event_type = 'pageview' GROUP BY session_id) SELECT page AS name, count(*) AS n FROM x GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),

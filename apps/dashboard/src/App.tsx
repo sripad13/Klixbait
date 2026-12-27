@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, ChartNoAxesColumn, ChevronsUpDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Radio, Route, Scale, Share2, Sun, Target, Users } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Activity, ChartNoAxesColumn, ChevronDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Radio, Route, Scale, Share2, Sun, Target, Users } from "lucide-react";
 import { api, ApiError, getSites, minutesEast, SAMPLE, useApi, useReport, type Alert, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
 import { shownNotes, shownSeries, Trend, type Metric } from "./Trend";
 import { Notes } from "./Notes";
-import { Change, Choice, length, linked, num, places, plain, problem, Ranked, Section, share, sources, Waiting } from "./ui";
+import { Change, Choice, length, num, pageLink, places, plain, problem, Ranked, share, sources, Waiting, type Item } from "./ui";
+import { Panels } from "./Panels";
+import { Titles, useLabel } from "./PageName";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
 import PageView from "./PageView";
 import logo from "/icon.svg";
@@ -14,8 +16,8 @@ const Realtime = lazy(() => import("./realtime/Realtime"));
 const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", games: "Games", goals: "Goals", sources: "Sources", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", more: "More" } as const;
 type View = keyof typeof VIEWS;
 const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, more: Ellipsis };
-const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and who does it", sources: "Where visits come from, with AI assistants", audience: "Countries, devices and browsers", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
-const GROUPS: View[][] = [["overview", "realtime"], ["pages", "games", "goals"], ["sources", "audience", "compare"], ["health", "sharing"]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
+const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", audience: "Countries, devices and browsers", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
+const NAV: View[] = ["overview", "realtime", "pages", "games", "goals", "sources", "audience", "compare", "health", "sharing"], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
 const SHORT = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const, RANGES = [...SHORT, [365, "12 months"]] as const;
 /** Reading details are kept for 90 days, so only views built on visits offer the year. */
@@ -28,31 +30,31 @@ function here(): Place {
   return { view: Object.hasOwn(VIEWS, h) ? h as View : OLD[h] ?? "overview" };
 }
 
-/** `site` is missing in a shared report, which has no live map and no links to the rest. */
-function Overview({ r, days, site, onError }: { r: Report; days: number; site?: Site; onError?(code: string): void }) {
-  const [metric, setMetric] = useState<Metric>("visits"), t = r.totals, was = r.previous, { began } = shownSeries(r);
-  const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, day = (x: number) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(x);
-  return <>
-    <section className={"sky" + (site ? "" : " alone")}>
-      <div className="headline"><h2>Visits</h2><strong>{num.format(t.visits)}</strong><p><Change now={t.visits} before={was.visits} />{was.visits ? `against ${days === 365 ? "the year" : `the ${periodName(days)}`} before` : began ? `since tracking started on ${day(began)}` : `in the last ${periodName(days)}`}</p>{r.lastYear && <p><Change now={t.visits} before={r.lastYear.visits} />against the same days last year</p>}</div>
-      {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
-    </section>
-    <dl className="figures">
-      <div><dt>Page views</dt><dd>{num.format(t.views)}<Change now={t.views} before={was.views} /></dd></div>
-      <div><dt>Pages per visit</dt><dd>{perVisit === null ? "–" : perVisit.toFixed(1)}<Change now={perVisit} before={before} /></dd></div>
-      <div title="From the first to the last page opened. Visits with one page are left out."><dt>Time on site</dt><dd>{length(t.seconds)}<Change now={t.seconds} before={was.seconds} /></dd></div>
-      <div title="Visits that opened one page and did nothing else we count, such as start a game. For a story people came to read, that can be fine."><dt>Bounce rate</dt><dd>{share(t.bounces, t.visits)}{was.visits > 0 && <small className="was">was {share(was.bounces, was.visits)}</small>}</dd></div>
-    </dl>
-    <Section title={r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"} aside={<Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} />}>{site ? <NotedTrend r={r} metric={metric} site={site.id} onError={onError} /> : <Trend report={r} metric={metric} />}</Section>
-    <div className="cols">
-      <Ranked title="Top pages" unit="Views" items={(site ? linked : plain)(r.pages).slice(0, 7)} more={site && ["#pages", "All pages and heatmaps"]} empty="No page views in this period." />
-      <Ranked title="Top sources" unit="Visits" items={sources(r).slice(0, 7)} total={t.visits} more={site && ["#sources", "All sources"]} empty="No visits in this period." />
-      <Ranked title="Countries" unit="Visits" items={places(r).slice(0, 7)} total={t.visits} more={site && ["#audience", "The whole audience"]} empty="No locations in this period." />
+const Kpi = ({ name, children, title }: { name: string; children: ReactNode; title?: string }) => <div title={title}><dt>{name}</dt><dd>{children}</dd></div>;
+const HeroList = ({ title, items, go }: { title: string; items: Item[]; go?: string }) => <section><h2>{go ? <a href={go}>{title}</a> : title}</h2><ol>{items.map(i => <li key={i.key}>{i.href ? <a href={i.href}>{i.label}</a> : <span>{i.label}</span>}<b>{num.format(i.n)}</b></li>)}</ol></section>;
+/** The headline: how many came, set over the globe they came from. `site` is missing in a shared report, which has no live map and no links. */
+function Hero({ r, days, setDays, site, onError }: { r: Report; days: number; setDays(d: number): void; site?: Site; onError?(code: string): void }) {
+  const [metric, setMetric] = useState<Metric>("visits"), label = useLabel(), t = r.totals, was = r.previous, { began } = shownSeries(r), against = days === 365 ? "the year before" : `the ${periodName(days)} before`;
+  const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, day = (x: number) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(x), up = t.visits >= was.visits;
+  const pages = r.pages.slice(0, 6).map(p => ({ key: p.name, label: <span>{label(p.name)}</span>, n: p.n, href: site && pageLink(p.name) }));
+  return <section className={"hero night" + (site ? "" : " alone")}>
+    {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
+    <div className="hero-top">
+      <h1><span>Visits in the last</span> <span className="pick"><select aria-label="Period" value={days} onChange={e => setDays(Number(e.target.value))}>{RANGES.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select><ChevronDown /></span></h1>
+      <strong className="count">{num.format(t.visits)}</strong>
+      <p className="verdict">{was.visits ? <b className={up ? "" : "down"}>{up ? "Up" : "Down"} {Math.abs((t.visits - was.visits) / was.visits * 100).toFixed(1)}% on {against}</b> : <span>{began ? `Tracking started on ${day(began)}` : "Comparisons start once there is an earlier period"}</span>}{r.lastYear && <span>{t.visits >= r.lastYear.visits ? "Up" : "Down"} {Math.abs((t.visits - r.lastYear.visits) / r.lastYear.visits * 100).toFixed(0)}% on last year</span>}</p>
     </div>
-    {r.sites.length > 1 && <div className="cols"><Ranked title="Websites" unit="Visits" items={plain(r.sites)} total={t.visits} empty="" /></div>}
-  </>;
+    <dl className="hero-kpis">
+      <Kpi name="Page views">{num.format(t.views)}<Change now={t.views} before={was.views} /></Kpi>
+      <Kpi name="Pages per visit">{perVisit === null ? "–" : perVisit.toFixed(1)}<Change now={perVisit} before={before} /></Kpi>
+      <Kpi name="Time on site" title="From the first to the last page opened. Visits with one page are left out.">{length(t.seconds)}<Change now={t.seconds} before={was.seconds} /></Kpi>
+      <Kpi name="Bounce rate" title="Visits that opened one page and did nothing else we count, such as start a game. For a story people came to read, that can be fine.">{share(t.bounces, t.visits)}{was.visits > 0 && <small className="was">was {share(was.bounces, was.visits)}</small>}</Kpi>
+    </dl>
+    <div className="hero-lists"><HeroList title="Top pages" items={pages} go={site && "#pages"} /><HeroList title="Top sources" items={sources(r).slice(0, 6)} go={site && "#sources"} /></div>
+    <div className="hero-chart"><header><h2>{r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"}</h2><Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} /></header>
+      {site ? <NotedTrend r={r} metric={metric} site={site.id} onError={onError} /> : <Trend report={r} metric={metric} />}</div>
+  </section>;
 }
-
 function NotedTrend({ r, metric, site, onError }: { r: Report; metric: Metric; site: string; onError?(code: string): void }) {
   const { data, reload } = useApi<Note[]>("notes?site=" + encodeURIComponent(site), onError), notes = useMemo(() => shownNotes(data ?? [], r), [data, r]);
   return <><Trend report={r} metric={metric} notes={notes} />{r.unit !== "hour" && <Notes site={site} notes={notes} reload={reload} />}</>;
@@ -71,13 +73,13 @@ function Login({ first, onDone }: { first?: string; onDone(): void }) {
     api("login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: new FormData(e.currentTarget).get("password") }) })
       .then(onDone, (x: ApiError) => { setError(x.code); setBusy(false); });
   };
-  return <main className="login"><form onSubmit={submit}><Brand link={false} /><h1>Sign in to your analytics</h1><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required autoFocus aria-describedby="problem" /><p id="problem" role="alert">{error && problem(error)}</p><button className="primary" disabled={busy}>{busy ? "Signing in" : "Sign in"}</button></form></main>;
+  return <main className="login night"><form onSubmit={submit}><Brand link={false} /><h1>Sign in to your analytics</h1><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required autoFocus aria-describedby="problem" /><p id="problem" role="alert">{error && problem(error)}</p><button className="primary" disabled={busy}>{busy ? "Signing in" : "Sign in"}</button></form></main>;
 }
 
 function SharedReport({ secret }: { secret: string }) {
   const [days, setDays] = useState(30), [state, set] = useState<{ data?: Shared; error?: string }>({});
   useEffect(() => { let on = true; api<Shared>(`shared?days=${days}&offset=${minutesEast()}`, { headers: { "x-share": secret } }).then(data => { if (on) set({ data }); }, (e: ApiError) => { if (on) set({ error: e.code }); }); return () => { on = false; }; }, [secret, days]);
-  return <div className="app solo"><main className="main"><header className="shared"><Brand link={false} /><ThemeButton /></header>{!state.data ? <Waiting error={state.error} what="the report" /> : <><div className="title"><h1>{state.data.site}</h1><Choice label="Period" value={days} onChange={setDays} options={RANGES} /></div><Overview r={state.data.report} days={days} /><p className="foot">A view-only report made for {state.data.name}. Counted by Kliqbaits without cookies.</p></>}</main></div>;
+  return <div className="app"><header className="topbar night"><Brand link={false} /><span className="for">{state.data?.site}</span><div className="tools"><ThemeButton /></div></header><main>{!state.data ? <Waiting error={state.error} what="the report" /> : <Titles value={new Map(state.data.report.pages.map(p => [p.name, p.title]))}><Hero r={state.data.report} days={days} setDays={setDays} /><div className="main"><div className="cols"><Ranked title="Countries" unit="Visits" items={places(state.data.report).slice(0, 10)} total={state.data.report.totals.visits} empty="No locations in this period." /><Ranked title="Devices" unit="Visits" items={plain(state.data.report.devices)} total={state.data.report.totals.visits} empty="No devices in this period." /><Ranked title="Websites" unit="Visits" items={plain(state.data.report.sites)} total={state.data.report.totals.visits} empty="One website." /></div><p className="foot">A view-only report made for {state.data.name}. Counted by Kliqbaits without cookies.</p></div></Titles>}</main></div>;
 }
 
 function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: string): void; onSignOut(): void }) {
@@ -89,31 +91,36 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
   const newest = alerts?.[0]?.at ?? 0, [seen, setSeen] = useState(() => Number(recall("alerts")) || 0), fresh = newest > seen;
   useEffect(() => { if (view === "health" && newest > seen) { remember("alerts", String(newest)); setSeen(newest); } }, [view, newest, seen]);
   const never = useMemo(() => !SAMPLE && days === 90 && report && !report.totals.visits && !report.previous.visits, [report, days]);
+  const r = report ?? stale, titles = useMemo(() => new Map(r?.pages.map(p => [p.name, p.title])), [r]);
   if (view === "realtime") return <Suspense fallback={<div className="loading">Loading the map</div>}><Realtime site={site.name} siteId={site.id} onBack={() => { location.hash = "overview"; }} onError={onError} /></Suspense>;
-  const r = report ?? stale, link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
+  const link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
   const props = { site: siteId, days, r: r!, onError }, body = () => {
     if (view === "more") return <ul className="more-list">{(["goals", "sources", "audience", "compare", "health", "sharing"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
     if (view === "sharing") return <SharingView {...props} />;
-    if (page !== undefined) return <PageView key={siteId + page} site={siteId} days={days} name={page} onError={onError} />;
+    if (page !== undefined) return <PageView key={siteId + page} site={siteId} days={days} name={page} onError={onError} period={<Choice label="Period" value={days} onChange={setDays} options={SHORT} />} />;
     if (!r) return <Waiting error={error} retry={retry} what="your report" />;
     if (never || (!SAMPLE && !r.totals.visits && !r.previous.visits && view === "overview")) return <Install site={site} />;
     switch (view) {
       case "pages": return <PagesView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
-      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Overview r={r} days={days} site={site} onError={onError} />;
+      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} days={days} alerts={alerts} onError={onError} />;
     }
   };
-  return <div className="app">
-    <header className="rail"><Brand />
-      <div className="site">{sites.length > 1 ? <><select aria-label="Website" value={siteId} onChange={e => setSiteId(e.target.value)}>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select><ChevronsUpDown /></> : <span>{site.name}</span>}</div>
-      <nav className="full" aria-label="Reports">{GROUPS.map(g => <div key={g[0]}>{g.map(v => link(v, v === view))}</div>)}</nav>
-      <div className="rail-end">{SAMPLE && <span className="sample">Sample data</span>}<ThemeButton />{!SAMPLE && <button className="icon out" onClick={onSignOut} aria-label="Sign out" title="Sign out"><LogOut /></button>}</div>
+  const hero = view === "overview" && !!r && !(never || (!SAMPLE && !r.totals.visits && !r.previous.visits));
+  return <Titles value={titles}><div className="app">
+    <header className="topbar night"><Brand />
+      <div className="site">{sites.length > 1 ? <><select aria-label="Website" value={siteId} onChange={e => setSiteId(e.target.value)}>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select><ChevronDown /></> : <span>{site.name}</span>}</div>
+      <nav className="full" aria-label="Reports">{NAV.map(v => link(v, v === view))}</nav>
+      <div className="tools">{SAMPLE && <span className="sample">Sample data</span>}<ThemeButton />{!SAMPLE && <button className="icon out" onClick={onSignOut} aria-label="Sign out" title="Sign out"><LogOut /></button>}</div>
     </header>
-    <nav className="bar" aria-label="Reports">{BAR.map(v => link(v, v === view || (v === "more" && !BAR.includes(view))))}</nav>
-    <main className="main" aria-busy={!report}>
-      <div className="title"><h1>{VIEWS[view]}</h1>{view !== "more" && view !== "sharing" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>
-      <div className={report || !r ? undefined : "stale"}>{body()}</div>
+    <nav className="bar night" aria-label="Reports">{BAR.map(v => link(v, v === view || (v === "more" && !BAR.includes(view))))}</nav>
+    <main aria-busy={!report} className={report || !r ? undefined : "stale"}>
+      {hero && <Hero r={r} days={days} setDays={setDays} site={site} onError={onError} />}
+      <div className="main">
+        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>}
+        {body()}
+      </div>
     </main>
-  </div>;
+  </div></Titles>;
 }
 
 export default function App() {
