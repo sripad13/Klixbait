@@ -1,4 +1,5 @@
 /** Klixbait browser tracker — privacy-first baseline. */
+import { region } from "./region";
 export type KlixbaitOptions = { site: string; endpoint: string; debug?: boolean };
 /** What one page view was like, sent when it ends. It carries no session id. */
 type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; next?: string };
@@ -92,10 +93,10 @@ export class Klixbait {
   private trackPage(): void {
     const url = cleanUrl(location.href, true);
     if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
-    if (this.view) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
+    const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
     this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [] };
     this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: pageInfo() });
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: first ? pageInfo() : undefined });
   }
   private watchNavigation(): void {
     const onNavigation = () => this.trackPage();
@@ -105,8 +106,12 @@ export class Klixbait {
     history.replaceState = ((...args: Parameters<History["replaceState"]>) => { replace(...args); onNavigation(); }) as History["replaceState"];
     window.addEventListener("pagehide", () => { this.leave(); void this.flush(true); });
   }
-  private height(): number { return Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0, 1); }
-  private depth(): void { if (this.view) this.view.scroll = Math.max(this.view.scroll, Math.min(100, Math.round((scrollY + innerHeight) / this.height() * 100))); }
+  private depth(): void {
+    // The address can change a moment after the next story comes into view.
+    if (!this.view || this.view.path !== location.pathname) return;
+    const { top, height } = region();
+    this.view.scroll = Math.max(this.view.scroll, Math.min(100, Math.round((scrollY + innerHeight - top) / height * 100)));
+  }
   private watchReading(): void {
     // A timer, not an animation frame: browsers pause those in windows that are covered.
     let waiting = false;
@@ -118,7 +123,8 @@ export class Klixbait {
       if (!this.view || !e.isTrusted) return;
       if (link && /^https?:$/.test(link.protocol) && link.host !== location.host) this.view.next = cleanUrl(link.href, false);
       if (this.playing || this.view.taps.length >= MAX_TAPS || at?.closest?.("canvas, [data-kb-ignore]")) return;
-      this.view.taps.push([Math.round(e.clientX - document.documentElement.clientWidth / 2), Math.round(e.pageY / this.height() * 10000)]);
+      const { top, height } = region(), y = Math.round((e.pageY - top) / height * 10000);
+      if (y >= 0 && y <= 10000) this.view.taps.push([Math.round(e.clientX - document.documentElement.clientWidth / 2), y]);
     }, { capture: true, passive: true });
     try { new PerformanceObserver(list => { const last = list.getEntries().pop(); if (last) this.lcp = Math.round(last.startTime); }).observe({ type: "largest-contentful-paint", buffered: true }); } catch { /* not measured here */ }
   }
@@ -165,7 +171,8 @@ if (typeof window !== "undefined") {
   const endpoint = script?.dataset.endpoint || (script?.src && new URL("/v1/collect", script.src).href);
   found = script?.dataset.found !== undefined;
   // The dashboard shows a page with its heatmap on top. That copy must not count as a visit.
-  if (location.hash === "#kb-map" && window.parent !== window && script?.src) {
+  // The frame's name lasts when the page inside it moves on by itself.
+  if ((location.hash === "#kb-map" || window.name === "kb-map") && window.parent !== window && script?.src) {
     const s = document.createElement("script"); s.src = new URL("/heat.js", script.src).href; document.head.append(s);
   } else if (script?.dataset.site && endpoint) {
     const instance = new Klixbait({ site: script.dataset.site, endpoint, debug: script.dataset.debug === "true" });

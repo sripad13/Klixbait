@@ -11,13 +11,13 @@ function Heatmap({ page, seen, small, mode }: { page: PageDetail; seen: PageDeta
   const send = () => frame.current?.contentWindow?.postMessage({ kb: "map", mode, taps: seen.taps, reach: seen.reach }, new URL(page.url).origin);
   useEffect(() => {
     if (!open) return; setState("loading");
-    const hear = (e: MessageEvent) => { if (e.source === frame.current?.contentWindow && e.origin === new URL(page.url).origin && e.data?.kb === "ready") setState("ready"); };
+    const hear = (e: MessageEvent) => { if (e.source === frame.current?.contentWindow && e.origin === new URL(page.url).origin && e.data?.kb === "ready") setState(e.data.path === new URL(page.url).pathname ? "ready" : "failed"); };
     addEventListener("message", hear); const t = setTimeout(() => setState(s => s === "ready" ? s : "failed"), 15_000);
     return () => { removeEventListener("message", hear); clearTimeout(t); };
   }, [open, page.url, small]);
   useEffect(() => { if (state === "ready") send(); }, [state, mode, seen]);
   return <div className={"heat" + (small ? " phone" : "")} ref={box} style={{ height: width ? h * scale : undefined }}>
-    {open ? <><iframe key={String(small)} ref={frame} title={`Heatmap of ${page.name}`} src={page.url + "#kb-map"} style={{ width: w, height: h, transform: `scale(${scale})` }} />
+    {open ? <><iframe key={String(small)} ref={frame} name="kb-map" title={`Heatmap of ${page.name}`} src={page.url + "#kb-map"} style={{ width: w, height: h, transform: `scale(${scale})` }} />
       {state !== "ready" && <p className="heat-note">{state === "loading" ? "Opening the page" : "The page opened, but the heatmap couldn't be drawn on it. It needs the current Kliqbaits line on the page, so clear the site's cache and try again."}</p>}</>
       : <div className="heat-note"><p>{SAMPLE ? "In your dashboard, the page opens here with its heatmap on top." : `The page opens here with ${mode === "taps" ? `${num.format(seen.taps.length)} taps` : "reading depth"} drawn on top.`}</p>{!SAMPLE && <button className="primary" onClick={() => setOpen(true)}>Show the heatmap</button>}</div>}
   </div>;
