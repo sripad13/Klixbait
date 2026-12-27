@@ -13,7 +13,7 @@ function world(more: Record<string, unknown> = {}) {
   const db = new DatabaseSync(":memory:"), dir = new URL("../migrations/", import.meta.url);
   for (const f of readdirSync(dir).sort()) db.exec(readFileSync(new URL(f, dir), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({ bind: (...a: unknown[]) => stmt(sql, a), all: async () => ({ results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) }), run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args as never[]).changes) } }) });
-  const DB = { prepare: (s: string) => stmt(s), batch: (l: ReturnType<typeof stmt>[]) => Promise.all(l.map(s => s.all())) }, env = { SITES, DB, DASHBOARD_PASSWORD: PASSWORD, GOOGLE_CLIENT_ID: "gid", GOOGLE_CLIENT_SECRET: "gsec", ...more } as never;
+  const DB = { prepare: (s: string) => stmt(s), batch: (l: ReturnType<typeof stmt>[]) => Promise.all(l.map(s => s.all())) }, env = { SITES, DB, DASHBOARD_PASSWORD: PASSWORD, GOOGLE_CLIENT_ID: "gid", GOOGLE_CLIENT_SECRET: "gsec", GOOGLE_LOGIN: "on", ...more } as never;
   const call = async (path: string, cookie = "", method = "GET", body?: unknown) => { const r = await worker.fetch(new Request(HOME + path, { method, headers: { cookie }, body: body === undefined ? undefined : JSON.stringify(body) }), env); return { status: r.status, body: await r.clone().json().catch(() => null) as never as Record<string, unknown>, to: r.headers.get("location"), cookies: r.headers.getSetCookie().map(c => c.split(";")[0]!) }; };
   const join = async (email: string, key = K) => (await call("/api/signup", "", "POST", { email, key })).cookies[0] ?? "";
   const visit = async (origin: string, site: string, path = "/", id = "ev" + Math.random().toString(36).slice(2, 12) + "0000") => { const r = new Request(HOME + "/v1/collect", { method: "POST", headers: { origin, "content-type": "text/plain", "user-agent": UA }, body: JSON.stringify({ events: [{ v: 1, id, site, type: "pageview", name: "pageview", session: "s" + id, ts: 1, url: origin + path, path, by: "input" }] }) }); return (await worker.fetch(r, env)).status; };
@@ -91,6 +91,12 @@ test("Google login: same browser only, one account per person, and an unverified
   const boss = await login({ sub: "3", email: "boss@x.com" }); assert.equal((await w.call("/api/me", boss.cookies[1]!)).body.owner, true); assert.equal((await login({ sub: "4", email: "boss@x.com", email_verified: false })).cookies.length, 2);
   assert.equal((await w.call("/api/me", (await login({ sub: "4", email: "boss@x.com", email_verified: false })).cookies[1]!)).body.owner, false, "only a verified address is the owner's");
   assert.equal((await login({ sub: "5", email: "last@x.com" })).to, HOME + "/#login=full");
+});
+test("with its switch off, Google login is closed, also to a ticket from before", async () => {
+  const on = world(), s = await on.call("/api/google/login"), state = new URL(s.to!).searchParams.get("state")!, off = world({ GOOGLE_LOGIN: "off" });
+  assert.equal((await off.call("/api/start")).body.google, false); assert.equal((await off.call("/api/google/login")).to, HOME + "/#login");
+  assert.equal((await off.call(`/api/google/callback?code=c&state=${state}`, s.cookies[0]!)).to, HOME + "/#login=cancelled"); assert.equal(off.db.prepare("SELECT count(*) AS n FROM users").get()!.n, 0);
+  assert.equal(new URL((await off.call("/api/google/start", await off.owner())).to!).host, "accounts.google.com", "search words still connect");
 });
 test("a login ticket can't be used to connect Search Console, and each account has its own connection", async () => {
   const w = world(), a = await w.join("a@x.com"); await w.call("/api/site", a, "POST", { address: "first.com" });
