@@ -2,11 +2,16 @@ import { checkPassword, clearCookie, ready, sessionCookie, signedIn } from "./au
 import { consume } from "./consume.ts";
 import { context, isBot, sourceOf, type Context, type Source } from "./context.ts";
 import { forgetPlaces, live, RANGES, report } from "./report.ts";
-export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; /** site id -> the one origin that may send events for it */ SITES: Record<string, string> }
+export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; SITES: Record<string, Site> }
+/** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
+export type Site = string | { origin: string; part_of: string };
+const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
+/** The site itself first, then the ones reported inside it. */
+const withParts = (sites: Env["SITES"], id: string) => [id, ...Object.keys(sites).filter(k => { const s = sites[k]!; return typeof s !== "string" && s.part_of === id; })];
 type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string } & Context & Source;
 export type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
-const isAllowed = (origin: string, env: Env) => Object.values(env.SITES).includes(origin);
+const isAllowed = (origin: string, env: Env) => Object.values(env.SITES).some(s => originOf(s) === origin);
 function corsHeaders(origin: string, env: Env): HeadersInit {
   return { "access-control-allow-origin": isAllowed(origin, env) ? origin : "null", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "86400", vary: "Origin" };
 }
@@ -14,7 +19,7 @@ type BrowserEvent = Pick<EventMessage, "v" | "id" | "site" | "type" | "name" | "
 function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]): value is BrowserEvent {
   if (!value || typeof value !== "object") return false;
   const e = value as Record<string, unknown>;
-  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && sites[e.site] === requestOrigin &&
+  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && originOf(sites[e.site]!) === requestOrigin &&
     (e.type === "pageview" || e.type === "custom") && typeof e.name === "string" &&
     e.name.length > 0 && e.name.length <= 80 && typeof e.session === "string" &&
     e.session.length <= 100 && typeof e.ts === "number" && Number.isFinite(e.ts) &&
@@ -48,14 +53,14 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   }
   if (route === "POST /api/logout") return json({ ok: true }, 200, { "set-cookie": clearCookie });
   if (!await signedIn(secret, request.headers.get("cookie"), now)) return json({ error: "signed_out" }, 401);
-  if (route === "GET /api/sites") return json(Object.entries(env.SITES).map(([id, origin]) => ({ id, name: new URL(origin).host })));
+  if (route === "GET /api/sites") return json(Object.entries(env.SITES).filter(([, s]) => typeof s === "string").map(([id, s]) => ({ id, name: new URL(originOf(s)).host })));
   const site = url.searchParams.get("site") || "";
   if (!Object.hasOwn(env.SITES, site)) return json({ error: "unknown_site" }, 404);
-  if (route === "GET /api/live") return json(await live(env.DB, site, now));
+  if (route === "GET /api/live") return json(await live(env.DB, withParts(env.SITES, site), now));
   if (route === "GET /api/report") {
     const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
     if (!RANGES.includes(days) || !Number.isInteger(offset) || Math.abs(offset) > 840) return json({ error: "bad_range" }, 400);
-    return json(await report(env.DB, site, days, offset, now));
+    return json(await report(env.DB, withParts(env.SITES, site), days, offset, now));
   }
   return json({ error: "not_found" }, 404);
 }

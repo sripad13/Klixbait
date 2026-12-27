@@ -11,7 +11,7 @@ const event = (over: Record<string, unknown> = {}) => ({
 
 async function post(body: unknown, { origin = ORIGIN, type = "text/plain", ua = "Mozilla/5.0 (iPhone) AppleWebKit Version/18 Mobile Safari/604" } = {}) {
   const sent: unknown[] = [];
-  const env = { SITES: { site_abc123: ORIGIN }, EVENTS_QUEUE: { send: async (m: unknown) => { sent.push(m); } } };
+  const env = { SITES: { site_abc123: ORIGIN, site_part01: { origin: "https://games.example", part_of: "site_abc123" } }, EVENTS_QUEUE: { send: async (m: unknown) => { sent.push(m); } } };
   const res = await worker.fetch(new Request("https://ingest.test/v1/collect", {
     method: "POST", headers: { origin, "content-type": type, "user-agent": ua }, body: typeof body === "string" ? body : JSON.stringify(body),
   }), env as never);
@@ -72,4 +72,10 @@ test("adds coarse context and ignores context sent by the browser", async () => 
 test("bots are answered but not stored", async () => {
   const r = await post({ events: [event()] }, { ua: "Googlebot/2.1" });
   assert.equal(r.status, 202); assert.equal(r.sent.length, 0);
+});
+
+test("a part of a site sends events from its own origin only", async () => {
+  const g = { site: "site_part01", url: "https://games.example/a" };
+  assert.equal((await post({ events: [event(g)] }, { origin: "https://games.example" })).status, 202);
+  assert.equal((await post({ events: [event({ site: "site_part01" })] })).status, 400);
 });

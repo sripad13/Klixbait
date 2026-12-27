@@ -79,7 +79,7 @@ export function sampleReport(days: number): Report {
   const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0);
   const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008]]);
   return {
-    from, to: now, step, series,
+    from, to: now, step, series, sites: [],
     totals: { visits, views, events: Math.round(visits * .061), seconds: 168 },
     previous: { visits: Math.round(visits / 1.184), views: Math.round(views / 1.217), events: Math.round(visits * .061 / 1.093), seconds: 151 },
     sources: share(visits, [["Google", .401, "search"], ["Direct", .2, "direct"], ["X", .114, "social"], ["Facebook", .074, "social"], ["Instagram", .054, "social"], ["ChatGPT", .042, "ai"], ["Reddit", .031, "social"], ["Bing", .024, "search"], ["Perplexity", .019, "ai"], ["newsnow.co.uk", .016, "referral"], ["Gemini", .012, "ai"], ["Claude", .009, "ai"], ["Copilot", .004, "ai"]]),
