@@ -8,7 +8,8 @@ const NAME = { visits: "visits", views: "page views" };
 export function shownSeries(r: Report) {
   const first = r.series.findIndex(p => p.views || p.visits);
   const cut = r.step < 86_400_000 || r.previous.visits || first < 1 ? 0 : Math.min(first, Math.max(0, r.series.length - 7));
-  return { series: r.series.slice(cut), began: cut ? r.series[first]!.t : undefined };
+  // A month's point sits in its middle, so it can't say on which day tracking began.
+  return { series: r.series.slice(cut), began: cut && r.unit === "day" ? r.series[first]!.t : undefined };
 }
 
 /** Which column a note belongs to, or -1 when it is outside the chart. */
