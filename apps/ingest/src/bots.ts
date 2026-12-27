@@ -1,5 +1,5 @@
 import type { Env } from "./index.ts";
-import { originOf } from "./index.ts";
+import { fits } from "./index.ts";
 import { PAGE, SITES } from "./report.ts";
 import type { Bots, Count } from "./types.ts";
 
@@ -24,7 +24,7 @@ export function verdict(by: Life | undefined, owner: unknown): string | undefine
 export type Alive = { site: string; ids: string[]; input: boolean };
 export function validAlive(value: unknown, origin: string, sites: Env["SITES"]): value is Alive {
   const a = value as Partial<Alive> | null;
-  return !!a && typeof a === "object" && typeof a.site === "string" && Object.hasOwn(sites, a.site) && originOf(sites[a.site]!) === origin && typeof a.input === "boolean" &&
+  return !!a && typeof a === "object" && typeof a.site === "string" && Object.hasOwn(sites, a.site) && fits(sites[a.site]!, origin) && typeof a.input === "boolean" &&
     Array.isArray(a.ids) && a.ids.length > 0 && a.ids.length <= 20 && a.ids.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(id));
 }
 /** Someone is there after all. Only a real touch clears a visit from a server company; that is how a VPN user looks. */

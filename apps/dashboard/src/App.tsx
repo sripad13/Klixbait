@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, ChartNoAxesColumn, ChevronDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Share2, Sun, Target, Users } from "lucide-react";
-import { api, ApiError, getSites, minutesEast, SAMPLE, useApi, useReport, type Alert, type Note, type Report, type Shared, type Site } from "./data";
+import { Activity, ChartNoAxesColumn, ChevronDown, CircleUser, Ellipsis, FileText, Gamepad2, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Share2, Sun, Target, Users } from "lucide-react";
+import { api, ApiError, getMe, minutesEast, SAMPLE, useApi, useReport, type Alert, type Me, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
 import { shownNotes, shownSeries, Trend, type Metric } from "./Trend";
 import { Notes } from "./Notes";
@@ -9,17 +9,19 @@ import { Panels } from "./Panels";
 import { Titles, useLabel } from "./PageName";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
 import { readers, SearchView, StoriesView } from "./signals";
+import { AccountView, AddSite, SignIn } from "./Account";
 import PageView from "./PageView";
 import logo from "/icon.svg";
 
+const Landing = lazy(() => import("./Landing"));
 const Live = lazy(() => import("./Live"));
 const Realtime = lazy(() => import("./realtime/Realtime"));
-const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", stories: "Stories", games: "Games", goals: "Goals", sources: "Sources", search: "Search", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", more: "More" } as const;
+const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", stories: "Stories", games: "Games", goals: "Goals", sources: "Sources", search: "Search", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", account: "Account", more: "More" } as const;
 type View = keyof typeof VIEWS;
-const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, stories: Newspaper, search: Search, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, more: Ellipsis };
-const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", stories: "How each new story starts, against your usual", search: "What people search for on Google before they open your pages", audience: "Countries, devices, returning readers and suspected bots", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
+const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, stories: Newspaper, search: Search, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, account: CircleUser, more: Ellipsis };
+const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", stories: "How each new story starts, against your usual", search: "What people search for on Google before they open your pages", audience: "Countries, devices, returning readers and suspected bots", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor", account: "Who can sign in, and to what" };
 /** Five in the top bar; the rest open from "More", grouped by the question they answer. */
-const NAV: View[] = ["overview", "realtime", "pages", "games", "sources"], REST: [string, View[]][] = [["Content", ["stories", "compare", "goals"]], ["Readers", ["search", "audience"]], ["Site", ["health", "sharing"]]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
+const NAV: View[] = ["overview", "realtime", "pages", "games", "sources"], REST: [string, View[]][] = [["Content", ["stories", "compare", "goals"]], ["Readers", ["search", "audience"]], ["Site", ["health", "sharing", "account"]]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
 const SHORT = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const, RANGES = [...SHORT, [365, "12 months"]] as const;
 /** Reading details are kept for 90 days, so only views built on visits offer the year. */
@@ -65,9 +67,10 @@ function NotedTrend({ r, metric, site, onError }: { r: Report; metric: Metric; s
   const { data, reload } = useApi<Note[]>("notes?site=" + encodeURIComponent(site), onError), notes = useMemo(() => shownNotes(data ?? [], r), [data, r]);
   return <><Trend report={r} metric={metric} notes={notes} />{r.unit !== "hour" && <Notes site={site} notes={notes} reload={reload} />}</>;
 }
-function Install({ site }: { site: Site }) {
+/** `change` is there for people who typed the address themselves. */
+function Install({ site, change }: { site: Site; change?(): void }) {
   const code = `<script defer src="${location.origin}/k.js" data-site="${site.id}"></script>`; const [copied, setCopied] = useState(false);
-  return <div className="notice install"><h2>No visits yet for {site.name}</h2><p>Add this line inside the head of every page. Visits show up here within a few seconds.</p><pre>{code}</pre><button className="primary" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy"}</button></div>;
+  return <div className="notice install"><h2>No visits yet for {site.name}</h2><p>Add this line inside the head of every page. Visits show up here within a few seconds.</p><pre>{code}</pre><button className="primary" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy"}</button>{change && <button className="plain" onClick={change}>Use a different address</button>}</div>;
 }
 const Brand = ({ link = true }) => { const inside = <><img src={logo} alt="" width="34" height="34" /><span>Kliqbaits</span></>; return link ? <a className="brand" href="#overview">{inside}</a> : <div className="brand">{inside}</div>; };
 function ThemeButton() { const [dark, flip] = useDark(); return <button className="icon" onClick={flip} aria-label={dark ? "Use light colours" : "Use dark colours"} title={dark ? "Light" : "Dark"}>{dark ? <Sun /> : <Moon />}</button>; }
@@ -97,7 +100,8 @@ function MoreMenu({ view, fresh }: { view: View; fresh: boolean }) {
   return <div className="menu" ref={box}><button type="button" aria-expanded={open} aria-current={inside ? "true" : undefined} onClick={() => setOpen(!open)}>More{fresh && <i className="new" aria-label="New alerts" />}<ChevronDown /></button>
     {open && <div className="menu-list">{REST.map(([title, views]) => <section key={title}><h2>{title}</h2>{views.map(v => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={v === view ? "page" : undefined} onClick={() => setOpen(false)}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a>; })}</section>)}</div>}</div>;
 }
-function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: string): void; onSignOut(): void }) {
+function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: string): void; onChange(): void; onSignOut(): void }) {
+  const { sites } = me;
   const [place, setPlace] = useState(here), [chosen, chooseDays] = useState(() => RANGES.find(([d]) => String(d) === recall("days"))?.[0] as number ?? 30), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
   const setDays = (d: number) => { remember("days", String(d)); chooseDays(d); }, setSiteId = (id: string) => { remember("site", id); chooseSite(id); if (place.page) location.hash = "pages"; };
   const site = sites.find(s => s.id === siteId)!, { view, page } = place, year = YEAR_VIEWS.includes(view) && page === undefined, days = chosen === 365 && !year ? 90 : chosen;
@@ -112,11 +116,12 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
   if (view === "realtime") return <Suspense fallback={<div className="loading">Loading the map</div>}><Realtime site={site.name} siteId={site.id} onBack={() => { location.hash = "overview"; }} onError={onError} /></Suspense>;
   const link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
   const props = { site: siteId, days, r: r!, onError }, body = () => {
-    if (view === "more") return <ul className="more-list">{(["stories", "goals", "sources", "search", "audience", "compare", "health", "sharing"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
+    if (view === "more") return <ul className="more-list">{(["stories", "goals", "sources", "search", "audience", "compare", "health", "sharing", "account"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
+    if (view === "account") return <AccountView me={me} onError={onError} onChange={onChange} onSignOut={onSignOut} />;
     if (view === "sharing") return <SharingView {...props} />;
     if (page !== undefined) return <PageView key={siteId + page} site={siteId} days={days} name={page} onError={onError} period={<Choice label="Period" value={days} onChange={setDays} options={SHORT} />} />;
     if (!r) return <Waiting error={error} retry={retry} what="your report" />;
-    if (never || (!SAMPLE && !r.totals.visits && !r.previous.visits && view === "overview")) return <Install site={site} />;
+    if (never || (!SAMPLE && !r.totals.visits && !r.previous.visits && view === "overview")) return <Install site={site} change={me.owner ? undefined : () => void api("site", { method: "DELETE" }).then(onChange, (e: ApiError) => onError(e.code))} />;
     switch (view) {
       case "pages": return <PagesView {...props} />; case "stories": return <StoriesView {...props} />; case "search": return <SearchView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
       case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} days={days} alerts={alerts} onError={onError} />;
@@ -133,21 +138,33 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
     <main aria-busy={!report} className={report || !r ? undefined : "stale"}>
       {hero && <Hero r={r} days={days} setDays={setDays} site={site} onError={onError} />}
       <div className="main">
-        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>}
+        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && view !== "account" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>}
         {body()}
       </div>
     </main>
   </div></Titles>;
 }
 
+/** What a signed-out visitor asked for: the front page, or a way in. An address inside the dashboard asks to sign in first. */
+function Door({ onDone, error }: { onDone(): void; error?: string }) {
+  const [hash, setHash] = useState(() => location.hash.slice(1)); useEffect(() => { const f = () => { setHash(location.hash.slice(1)); if (/^(login|signup|owner)/.test(location.hash.slice(1))) scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  const done = () => { location.hash = "overview"; onDone(); };
+  if (hash === "owner" || error === "not_configured") return <Login first={error} onDone={done} />;
+  if (hash === "signup" || hash.startsWith("login") || Object.hasOwn(VIEWS, hash) || hash.startsWith("page=")) return <SignIn up={hash === "signup"} first={hash.startsWith("login=") ? hash.slice(6) : error} onDone={done} />;
+  return <Suspense fallback={<div className="loading night">Loading</div>}><Landing /></Suspense>;
+}
+
 export default function App() {
-  const [secret, setSecret] = useState(() => here().share), [sites, setSites] = useState<Site[]>(), [gate, setGate] = useState<{ error?: string }>();
+  // The front page shows at once to anyone who wasn't signed in here before, while the server is asked.
+  const [secret, setSecret] = useState(() => here().share), [me, setMe] = useState<Me>(), [gate, setGate] = useState<{ error?: string } | undefined>(() => SAMPLE ? /^#?($|login|signup|owner)/.test(location.hash) ? {} : undefined : recall("in") ? undefined : {});
   useEffect(() => { const f = () => setSecret(here().share); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  const load = useCallback(() => { getSites().then(s => { setSites(s); setGate(undefined); }, (e: ApiError) => setGate({ error: e.code === "signed_out" ? undefined : e.code })); }, []);
-  useEffect(() => { if (!secret) load(); }, [load, secret]);
-  const onError = useCallback((code: string) => { if (code === "signed_out") { setSites(undefined); setGate({}); } }, []);
+  const load = useCallback(() => { getMe().then(m => { remember("in", "1"); setMe(m); setGate(undefined); }, (e: ApiError) => { setMe(undefined); setGate({ error: e.code === "signed_out" ? undefined : e.code }); }); }, []);
+  useEffect(() => { if (!secret && !(SAMPLE && gate)) load(); }, [load, secret]);
+  const onError = useCallback((code: string) => { if (code === "signed_out") { remember("in", ""); setMe(undefined); setGate({}); } }, []);
+  const out = () => { const left = () => { remember("in", ""); location.hash = ""; setMe(undefined); setGate({}); }; if (SAMPLE) return left(); void api("logout", { method: "POST" }).then(left, () => {}); };
   if (secret) return <SharedReport secret={secret} />;
-  if (gate) return <Login first={gate.error} onDone={load} />;
-  if (!sites) return <div className="loading">Loading</div>;
-  return <Shell sites={sites} onError={onError} onSignOut={() => { void api("logout", { method: "POST" }).then(() => { setSites(undefined); setGate({}); }, () => {}); }} />;
+  if (gate) return <Door onDone={load} error={gate.error} />;
+  if (!me) return <div className="loading">Loading</div>;
+  if (!me.sites.length) return <AddSite me={me} onDone={load} onSignOut={out} />;
+  return <Shell key={me.sites[0]!.id} me={me} onError={onError} onChange={load} onSignOut={out} />;
 }

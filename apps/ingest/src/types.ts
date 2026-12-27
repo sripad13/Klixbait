@@ -33,3 +33,6 @@ export type Bots = { visits: number; people: number; kinds: Count[]; networks: C
 export type Story = { name: string; title: string | null; start: number; /** hours, at most 24 */ age: number; views: number; usual: number | null; curve: number[]; usualCurve: number[] | null; source: string | null; kind: string | null; most: number | null; seconds: number | null };
 export type Word = { name: string; clicks: number; shown: number; position: number | null };
 export type SearchWords = { state: "setup" | "connect" | "reconnect" | "refused" | "no_site" } | { state: "ready"; from: string; to: string; total: Word; before: Word; words: Word[]; pages: Word[]; discover: number; news: number };
+/** Who is signed in and what they may see. The owner has no email here. */
+export type Me = { owner: boolean; email?: string; verified?: boolean; provider?: string; sites: { id: string; name: string }[] };
+export type Member = { id: string; email: string; verified: number; provider: string; created: number; origin: string | null };

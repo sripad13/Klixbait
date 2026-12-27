@@ -11,6 +11,9 @@ export const PAGE = "CASE WHEN site_id = json_extract(?1, '$[0]') THEN path ELSE
 export const HUMAN = "(bot IS NULL OR bot = 'quiet')";
 export const READER = "CASE WHEN back IS NULL THEN NULL WHEN back < 0 THEN 'new' WHEN back = 0 THEN 'same' WHEN back = 1 THEN 'next' WHEN back <= 7 THEN 'week' WHEN back <= 30 THEN 'month' ELSE 'longer' END";
 
+/** Links from the owner's own addresses (old subdomains, one site to the other) say nothing about who sends people, so they get a kind of their own. */
+export const markOwn = <T extends { name: string; kind?: string | null }>(list: T[], root: string): T[] => list.map(s => s.kind === "referral" && (s.name === root || s.name.endsWith("." + root)) ? { ...s, kind: "own" } : s);
+
 /** Midnight (or the full hour) that opens the period, in the viewer's time zone. */
 export function periodStart(days: number, offset: number, now: number): number {
   const step = days === 1 ? HOUR : DAY, shift = offset * 60_000;

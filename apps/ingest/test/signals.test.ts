@@ -89,7 +89,7 @@ test("phone alerts: one key for good, a genuine signature, and gone devices forg
   assert.equal(JSON.parse(Buffer.from(p, "base64url").toString()).aud, "https://fcm.googleapis.com");
   for (const good of ["https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/x", "https://wns2-par02p.notify.windows.com/w/?token=x", "https://updates.push.services.mozilla.com/wpush/v2/x"]) assert.ok(goodEndpoint(good), good);
   for (const bad of ["http://fcm.googleapis.com/x", "https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://localhost/x", 5]) assert.ok(!goodEndpoint(bad), String(bad));
-  db.exec("INSERT INTO push VALUES ('https://web.push.apple.com/a', 1), ('https://web.push.apple.com/gone', 1)");
+  db.exec("INSERT INTO push (endpoint, created) VALUES ('https://web.push.apple.com/a', 1), ('https://web.push.apple.com/gone', 1)");
   assert.equal(await mocked(u => new Response(null, { status: u.endsWith("gone") ? 410 : 201 }), () => wake(DB, NOW)), 1);
   assert.deepEqual(db.prepare("SELECT endpoint FROM push").all().map(r => r.endpoint), ["https://web.push.apple.com/a"]);
 });
@@ -107,10 +107,10 @@ test("the new reports and phone alerts need a login", async () => {
 test("Google sign-in: only with our own state, and the token is locked with the password", async () => {
   const { db, DB } = d1(), g = { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "sec" };
   const cookie = (await call(DB, "/api/login", { method: "POST", body: JSON.stringify({ password: PASSWORD }) })).headers.get("set-cookie")!.split(";")[0]!;
-  const to = new URL((await call(DB, "/api/google/start", { headers: { cookie } }, g)).headers.get("location")!), state = to.searchParams.get("state")!;
+  const started = await call(DB, "/api/google/start", { headers: { cookie } }, g), flow = started.headers.get("set-cookie")!.split(";")[0]!, to = new URL(started.headers.get("location")!), state = to.searchParams.get("state")!;
   assert.equal(to.host, "accounts.google.com"); assert.equal(to.searchParams.get("redirect_uri"), "https://k.example/api/google/callback");
-  const back = (s: string) => mocked(() => Response.json({ access_token: "a", refresh_token: "keep-me" }), () => call(DB, `/api/google/callback?code=c&state=${s}`, {}, g));
-  await back(state.replace(/\d/, d => String((Number(d) + 1) % 10))); await back("1." + state.split(".")[1]); assert.equal(db.prepare("SELECT count(*) AS n FROM settings").get()!.n, 0);
+  const back = (s: string, c = flow) => mocked(() => Response.json({ access_token: "a", refresh_token: "keep-me" }), () => call(DB, `/api/google/callback?code=c&state=${s}`, { headers: { cookie: c } }, g));
+  await back(state.replace(/\d/, d => String((Number(d) + 1) % 10))); await back("1.search." + state.split(".")[2]); await back(state, ""); await back(state, "__Host-kliqbaits-flow=another-browser"); assert.equal(db.prepare("SELECT count(*) AS n FROM settings").get()!.n, 0);
   assert.equal((await back(state)).headers.get("location"), "https://k.example/#search");
   const box = db.prepare("SELECT value FROM settings WHERE key = 'google'").get()!.value as string; assert.ok(!box.includes("keep-me"));
   assert.equal(await unlock(PASSWORD, box), "keep-me"); assert.equal(await unlock("another password", box), undefined);

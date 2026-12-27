@@ -1,5 +1,5 @@
 import type { Env, EventMessage } from "./index.ts";
-import { originOf } from "./index.ts";
+import { fits } from "./index.ts";
 
 const INSERT = `INSERT OR IGNORE INTO events
   (site_id, event_id, schema_version, event_type, event_name, session_id, client_ts, received_at,
@@ -25,7 +25,7 @@ const points = (v: unknown, max: number) => Array.isArray(v) && v.length <= max 
 export function validLeave(value: unknown, origin: string, sites: Env["SITES"]): value is Leave {
   if (!value || typeof value !== "object") return false;
   const e = value as Record<string, unknown>;
-  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && originOf(sites[e.site]!) === origin &&
+  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && fits(sites[e.site]!, origin) &&
     typeof e.path === "string" && e.path.length <= 1024 && typeof e.url === "string" && e.url.length <= 2048 &&
     whole(e.scroll, 0, 100) && whole(e.seconds, 0, 3600) && (e.lcp === undefined || whole(e.lcp, 0, 600_000)) &&
     points(e.taps, 40) && (e.rage === undefined || points(e.rage, 10)) && (e.dead === undefined || points(e.dead, 10)) &&
@@ -35,7 +35,7 @@ export function validLeave(value: unknown, origin: string, sites: Env["SITES"]):
 /** Links between the owner's own sites keep their path; for anyone else's site only the address is kept. */
 function destination(next: string | undefined, sites: Env["SITES"]): string | null {
   if (!next) return null;
-  try { const u = new URL(next); return /^https?:$/.test(u.protocol) ? u.host + (Object.values(sites).some(s => originOf(s) === u.origin) ? u.pathname : "") : null; } catch { return null; }
+  try { const u = new URL(next); return /^https?:$/.test(u.protocol) ? u.host + (Object.values(sites).some(s => fits(s, u.origin)) ? u.pathname : "") : null; } catch { return null; }
 }
 /** The browser reports a view again when the reader comes back to it; the later message is the fuller one. */
 export async function writeLeave(db: D1Database, e: Leave, origin: string, device: string, sites: Env["SITES"], now: number): Promise<void> {

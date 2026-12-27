@@ -11,13 +11,15 @@ export const ready = (secret?: string): secret is string => !!secret && secret.l
 export async function checkPassword(secret: string, given: unknown): Promise<boolean> {
   return typeof given === "string" && given.length <= 200 && same(await sign("login", given), await sign("login", secret));
 }
-export async function sessionCookie(secret: string, now: number): Promise<string> {
-  const until = String(now + DAYS * 86_400_000);
+/** `user` is empty for the owner. */
+export async function sessionCookie(secret: string, now: number, user = ""): Promise<string> {
+  const until = String(now + DAYS * 86_400_000) + (user && "." + user);
   return `${COOKIE}=${until}.${await sign(secret, "session:" + until)}; Path=/; Max-Age=${DAYS * 86_400}; HttpOnly; Secure; SameSite=Strict`;
 }
 export const clearCookie = `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
-/** The password signs the cookie, so changing it signs everyone out. */
-export async function signedIn(secret: string, header: string | null, now: number): Promise<boolean> {
-  const value = header?.split(/;\s*/).find(c => c.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1); const [until, mac] = value?.split(".") ?? [];
-  return !!until && !!mac && /^\d+$/.test(until) && Number(until) > now && same(mac, await sign(secret, "session:" + until));
+export const cookie = (header: string | null, name: string) => header?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1);
+/** Who is signed in: "" for the owner, an account's id, or undefined. The password signs the cookie, so changing it signs everyone out. */
+export async function signedIn(secret: string, header: string | null, now: number): Promise<string | undefined> {
+  const m = /^(\d+)(?:\.([0-9a-f]+))?\.([0-9a-f]{64})$/.exec(cookie(header, COOKIE) ?? ""); if (!m || Number(m[1]) <= now) return undefined;
+  return same(m[3]!, await sign(secret, "session:" + m[1] + (m[2] ? "." + m[2] : ""))) ? m[2] ?? "" : undefined;
 }

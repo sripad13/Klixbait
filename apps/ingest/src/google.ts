@@ -1,5 +1,6 @@
 // Google Search Console, read-only, through the owner's own Google sign-in.
-import { sign, same } from "./auth.ts";
+import type { Person } from "./accounts.ts";
+import { person } from "./oauth.ts";
 import { setting } from "./push.ts";
 import type { SearchWords, Word } from "./types.ts";
 export type GoogleEnv = { DB: D1Database; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string };
@@ -15,22 +16,24 @@ export async function unlock(secret: string, box: string): Promise<string | unde
   const [iv, data] = box.split("."); try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(iv!) }, await locker(secret), bytes(data!))); } catch { return undefined; }
 }
 
-const back = (url: URL) => url.origin + "/api/google/callback";
-/** The sign-in cookie doesn't come along when Google sends the owner back, so a signed, short-lived "state" stands in for it. */
-export async function startGoogle(env: GoogleEnv, secret: string, url: URL, now: number): Promise<Response> {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return Response.redirect(url.origin + "/#search", 302);
-  const until = String(now + 10 * 60_000), to = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  for (const [k, v] of Object.entries({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: back(url), response_type: "code", scope: SCOPE, access_type: "offline", prompt: "consent", state: `${until}.${await sign(secret, "google:" + until)}` })) to.searchParams.set(k, v);
-  return Response.redirect(to.href, 302);
+const BACK = "/api/google/callback";
+/** One return address for both uses, so Google Cloud needs only one: "login" asks who someone is, "search" for their Search Console. */
+export function googleAddress(env: GoogleEnv, home: string, state: string, search: boolean): string {
+  const to = new URL("https://accounts.google.com/o/oauth2/v2/auth"), more: Record<string, string> = search ? { access_type: "offline", prompt: "consent" } : { prompt: "select_account" };
+  for (const [k, v] of Object.entries({ client_id: env.GOOGLE_CLIENT_ID!, redirect_uri: home + BACK, response_type: "code", scope: search ? SCOPE : "openid email", state, ...more })) to.searchParams.set(k, v);
+  return to.href;
 }
-export async function finishGoogle(env: GoogleEnv, secret: string, url: URL, now: number): Promise<Response> {
-  const [until, mac] = (url.searchParams.get("state") ?? "").split("."), code = url.searchParams.get("code"), home = (note = "") => Response.redirect(`${url.origin}/#search${note}`, 302);
-  if (!until || !mac || !/^\d+$/.test(until) || Number(until) < now || !same(mac, await sign(secret, "google:" + until)) || !code) return home();
-  const got = await tokens(env, { grant_type: "authorization_code", code, redirect_uri: back(url) });
-  if (got?.refresh_token) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('google', ?)").bind(await lock(secret, got.refresh_token)).run();
-  return home();
+export const googleReady = (env: GoogleEnv) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+export async function keepSearch(env: GoogleEnv, secret: string, home: string, code: string, user: string): Promise<void> {
+  const got = await tokens(env, { grant_type: "authorization_code", code, redirect_uri: home + BACK });
+  if (got?.refresh_token) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(boxFor(user), await lock(secret, got.refresh_token)).run();
 }
-async function tokens(env: GoogleEnv, form: Record<string, string>): Promise<{ access_token?: string; refresh_token?: string } | undefined> {
+export async function googlePerson(env: GoogleEnv, home: string, code: string, now: number): Promise<Person | undefined> {
+  return person("google", (await tokens(env, { grant_type: "authorization_code", code, redirect_uri: home + BACK }))?.id_token, env.GOOGLE_CLIENT_ID!, now);
+}
+/** Each account's Google connection is its own. */
+const boxFor = (user: string) => user ? "google:" + user : "google";
+async function tokens(env: GoogleEnv, form: Record<string, string>): Promise<{ access_token?: string; refresh_token?: string; id_token?: string } | undefined> {
   const res = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID!, client_secret: env.GOOGLE_CLIENT_SECRET!, ...form }) });
   if (!res.ok) { console.error("kliqbaits: Google sign-in refused", res.status); return undefined; }
   return res.json();
@@ -46,12 +49,12 @@ const word = (rows: GRow[], name: string): Word => { const clicks = rows.reduce(
 const date = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 /** `hosts`: the main one first; pages of the others keep their address, as everywhere in the dashboard. */
-export async function searchWords(env: GoogleEnv, secret: string, hosts: string[], days: number, now: number): Promise<SearchWords> {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return { state: "setup" };
-  const box = await setting(env.DB, "google"); if (!box) return { state: "connect" };
+export async function searchWords(env: GoogleEnv, secret: string, hosts: string[], days: number, now: number, user = ""): Promise<SearchWords> {
+  if (!googleReady(env)) return { state: "setup" };
+  const box = await setting(env.DB, boxFor(user)); if (!box) return { state: "connect" };
   // Google finishes its figures after two to three days.
   const to = now - 3 * DAY, from = to - (days - 1) * DAY;
-  const store = (globalThis as { caches?: { default?: Cache } }).caches?.default, key = `https://kliqbaits.cache/search/${encodeURIComponent(hosts.join(","))}/${date(from)}/${date(to)}`;
+  const store = (globalThis as { caches?: { default?: Cache } }).caches?.default, key = `https://kliqbaits.cache/search/${user || "owner"}/${encodeURIComponent(hosts.join(","))}/${date(from)}/${date(to)}`;
   const kept = await store?.match(key); if (kept) return kept.json();
   const refresh = await unlock(secret, box), access = refresh && (await tokens(env, { grant_type: "refresh_token", refresh_token: refresh }))?.access_token; if (!access) return { state: "reconnect" };
   const call = async <T,>(url: string, body?: unknown): Promise<T | undefined> => {

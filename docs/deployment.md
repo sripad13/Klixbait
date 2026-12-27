@@ -37,6 +37,16 @@ pnpm --filter @klixbait/dashboard exec vite --mode sample   # dashboard with inv
 ## Google search words
 Optional secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: an OAuth client for a web application, with the return address `https://kliqbaits.falsewinger.com/api/google/callback` and the Search Console API turned on. Publish the consent screen ("In production"), or Google ends the connection every seven days. The owner then connects from the Search page. The token is stored encrypted with a key made from `DASHBOARD_PASSWORD`, so changing the password means connecting again.
 
+## Accounts
+Three people besides the owner can sign up, with one website each (`MAX_USERS` in `apps/ingest/src/accounts.ts`). The owner still signs in with `DASHBOARD_PASSWORD`, from "Owner login" at the foot of the front page, and manages accounts under More, Account.
+
+- **Google:** uses the same OAuth client and return address as the search words.
+- **Email:** the browser sends a key stretched from the password, never the password. Addresses are stored as not verified, and there is no reset by email yet. The same address never joins two ways of signing in.
+- **Apple:** the button appears once `APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_KEY` (the .p8 file's text) are set as secrets. This needs a paid Apple Developer membership. Return address: `https://kliqbaits.falsewinger.com/api/apple/callback`.
+- `OWNER_EMAIL` (optional secret): signing in with Google or Apple using this verified address opens the owner's dashboard instead of taking a place.
+
+After sign-in the API works with a copy of `SITES` that holds only that account's site, so a report can't be asked for another one. `GUEST_LIMIT` caps what one guest site may send, because the database's daily allowance is shared.
+
 ## Alerts on phones
 Nothing to set up. The Worker makes its own signing key on first use and keeps it in `settings`; deleting it silences every device. Pushes carry no content.
 
