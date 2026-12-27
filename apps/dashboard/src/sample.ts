@@ -94,7 +94,7 @@ export function sampleReport(days: number): Report {
     pages: pages.map(p => ({ ...p, visits: Math.round(p.n * .72), title: TITLES[p.name] })),
     entries: share(visits, [["/fpl-tips-gw15", .24], ["/man-united-transfer-news", .19], ["/", .14], ["/f1-abu-dhabi-qualifying", .13], ["/premier-league-table", .09], ["/barcelona-injury-update", .08], ["/ipl-auction-tracker", .06]]),
     exits: share(visits, [["/fpl-tips-gw15", .21], ["/", .16], ["/man-united-transfer-news", .15], ["/f1-abu-dhabi-qualifying", .12], ["/premier-league-table", .1], ["/barcelona-injury-update", .09]]),
-    events: share(visits, [["newsletter_signup", .031], ["video_play", .021], ["share_article", .009]]),
+    events: share(visits, [["game_start", .158], ["game_end", .122], ["newsletter_signup", .031], ["video_play", .021], ["share_article", .009]]),
     countries: share(visits, [["IN", .29], ["GB", .21], ["US", .16], ["NG", .09], ["KE", .045], ["ZA", .038], ["AE", .033], ["AU", .028], ["ES", .024], ["BR", .02], ["SG", .015], ["DE", .013]]),
     devices: share(visits, [["mobile", .71], ["desktop", .26], ["tablet", .03]]),
     browsers: share(visits, [["Chrome", .58], ["Safari", .24], ["Samsung Internet", .07], ["Firefox", .05], ["Edge", .04], ["Opera", .02]]),

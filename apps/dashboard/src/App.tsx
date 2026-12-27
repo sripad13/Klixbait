@@ -8,7 +8,7 @@ import { Change, Choice, length, num, pageLink, places, plain, problem, Ranked, 
 import { Panels } from "./Panels";
 import { Titles, useLabel } from "./PageName";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
-import { SearchView, StoriesView } from "./signals";
+import { readers, SearchView, StoriesView } from "./signals";
 import PageView from "./PageView";
 import logo from "/icon.svg";
 
@@ -39,6 +39,7 @@ const HeroList = ({ title, items, go }: { title: string; items: Item[]; go?: str
 function Hero({ r, days, setDays, site, onError }: { r: Report; days: number; setDays(d: number): void; site?: Site; onError?(code: string): void }) {
   const [metric, setMetric] = useState<Metric>("visits"), label = useLabel(), t = r.totals, was = r.previous, { began } = shownSeries(r), against = days === 365 ? "the year before" : `the ${periodName(days)} before`;
   const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, day = (x: number) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(x), up = t.visits >= was.visits;
+  const seen = readers(r), times = (name: string) => r.events.find(e => e.name === name)?.n ?? 0, played = times("game_start");
   const pages = r.pages.slice(0, 6).map(p => ({ key: p.name, label: <span>{label(p.name)}</span>, n: p.n, href: site && pageLink(p.name) }));
   return <section className={"hero night" + (site ? "" : " alone")}>
     {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
@@ -52,6 +53,8 @@ function Hero({ r, days, setDays, site, onError }: { r: Report; days: number; se
       <Kpi name="Pages per visit">{perVisit === null ? "–" : perVisit.toFixed(1)}<Change now={perVisit} before={before} /></Kpi>
       <Kpi name="Avg time on site" title="From the first to the last page opened. Visits with one page are left out.">{length(t.seconds)}<Change now={t.seconds} before={was.seconds} /></Kpi>
       <Kpi name="Bounce rate" title="Visits that opened one page and did nothing else we count, such as start a game. For a story people came to read, that can be fine.">{share(t.bounces, t.visits)}{was.visits > 0 && <small className="was">was {share(was.bounces, was.visits)}</small>}</Kpi>
+      {site && <Kpi name="Returning readers" title="Visits from someone who was here before, on the same browser. Readers in Europe aren't counted.">{share(seen.back, seen.all)}<small className="was">{seen.all ? "of visits" : "Counting has just begun"}</small></Kpi>}
+      {site && played > 0 && <Kpi name="Games played" title="Every start counts, also a second go by the same person.">{num.format(played)}<small className="was">{share(Math.min(times("game_end"), played), played)} finished</small></Kpi>}
     </dl>
     <div className="hero-lists"><HeroList title="Top pages" items={pages} go={site && "#pages"} /><HeroList title="Top sources" items={sources(r).slice(0, 6)} go={site && "#sources"} /></div>
     <div className="hero-chart"><header><h2>{r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"}</h2><Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} /></header>
