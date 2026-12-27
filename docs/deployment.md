@@ -16,6 +16,8 @@ Add `"site_id": "https://origin"` to `SITES` in both `wrangler.jsonc` files (pro
 ```html
 <script defer src="https://kliqbaits.falsewinger.com/k.js" data-site="site_id"></script>
 ```
+On WordPress, install `integrations/wordpress/kliqbaits` as a plugin instead (Plugins, Add New, Upload) and set the site id in Settings, Kliqbaits. It leaves out signed-in editors.
+
 Events are accepted only when the site id and the page's origin match.
 
 ## What is stored about visitors
