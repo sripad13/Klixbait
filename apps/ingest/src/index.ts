@@ -6,7 +6,7 @@ import { finishGoogle, searchWords, startGoogle } from "./google.ts";
 import { addDevice, pushKeys, removeDevice, wake } from "./push.ts";
 import { stories } from "./stories.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
-import { forgetPlaces, live, periodStart, RANGES, report } from "./report.ts";
+import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./report.ts";
 import { addNote, lastYear, notes, rollUp, yearReport } from "./history.ts";
 import type { Report } from "./types.ts";
 import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
@@ -14,6 +14,8 @@ export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; A
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
+/** The bare address of a site, without "www.". */
+export const rootOf = (sites: Env["SITES"], id: string) => new URL(originOf(sites[id]!)).hostname.replace(/^www\./, "");
 /** The site itself first, then the ones reported inside it. */
 const withParts = (sites: Env["SITES"], id: string) => [id, ...Object.keys(sites).filter(k => { const s = sites[k]!; return typeof s !== "string" && s.part_of === id; })];
 export type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string; bot?: string; back?: number } & Context & Source;
@@ -55,9 +57,8 @@ const MAX_BODY = 4000, YEAR = 365;
 /** Up to 90 days come straight from the events; the year comes from the daily totals. */
 async function anyReport(env: Env, ids: string[], days: number, offset: number, now: number): Promise<Report> {
   const own = Number(env.TIME_OFFSET ?? 0);
-  if (days === YEAR) return yearReport(env.DB, ids, Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host])), own, now);
-  const r = await report(env.DB, ids, days, offset, now);
-  return days === 1 ? r : { ...r, lastYear: await lastYear(env.DB, ids, r.from, now, own) };
+  const r = days === YEAR ? await yearReport(env.DB, ids, Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host])), own, now) : await report(env.DB, ids, days, offset, now);
+  return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR ? r.lastYear : await lastYear(env.DB, ids, r.from, now, own) };
 }
 /** Private dashboard API. Everything except signing in needs the session cookie. */
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
@@ -114,7 +115,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const from = periodStart(days, offset, now);
     if (route === "GET /api/insights") return json(await insights(env.DB, ids, from, now, offset));
     if (route === "GET /api/games") return json(await games(env.DB, ids, from, now));
-    if (route === "GET /api/goals") return json(await goals(env.DB, ids, from, now));
+    if (route === "GET /api/goals") return json((await goals(env.DB, ids, from, now)).map(g => ({ ...g, sources: markOwn(g.sources, rootOf(env.SITES, site)) })));
     if (route === "GET /api/bots") return json(await bots(env.DB, ids, from, now));
     if (route === "GET /api/stories") return json(await stories(env.DB, ids, from, now, offset));
     if (route === "GET /api/search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now));

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUp, ArrowUpRight, Download, ExternalLink, Link2, Megaphone, Monitor, Search, Smartphone, Sparkles, Tablet, Users } from "lucide-react";
+import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUp, ArrowUpRight, Download, ExternalLink, House, Link2, Megaphone, Monitor, Search, Smartphone, Sparkles, Tablet, Users } from "lucide-react";
 import type { Report } from "./data";
 import { countryName, Flag } from "./realtime/Flag";
 import { PageName } from "./PageName";
@@ -36,14 +36,18 @@ export function Ranked({ title, unit, items, total, empty, limit, more }: { titl
   </Section>;
 }
 
-const KIND_ICON: Record<string, typeof Search> = { search: Search, ai: Sparkles, social: Users, referral: ExternalLink, direct: Link2, campaign: Megaphone };
+const KIND_ICON: Record<string, typeof Search> = { search: Search, ai: Sparkles, social: Users, referral: ExternalLink, direct: Link2, campaign: Megaphone, own: House };
 const DEVICE_ICON: Record<string, typeof Search> = { mobile: Smartphone, desktop: Monitor, tablet: Tablet };
-const KINDS: Record<string, string> = { search: "Search", direct: "Direct", social: "Social", ai: "AI assistants", referral: "Other sites", campaign: "Campaign links" };
+const KINDS: Record<string, string> = { search: "Search", direct: "Direct", social: "Social", ai: "AI assistants", referral: "Other sites", campaign: "Campaign links", own: "Your own sites" };
 const withIcon = (Icon: typeof Search | undefined, text: string) => <>{Icon && <Icon />}<span>{text}</span></>;
 export const sourceLabel = (name: string, kind?: string | null) => withIcon(KIND_ICON[kind ?? "direct"], name);
 export const plain = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <span>{x.name}</span>, n: x.n }));
 export const linked = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <PageName name={x.name} />, n: x.n, href: pageLink(x.name) }));
-export const sources = (r: Report): Item[] => r.sources.map(x => ({ key: x.name + x.kind, label: sourceLabel(x.name, x.kind), n: x.n }));
+/** The owner's own addresses share one line, so the list shows who else sends people. */
+export const sources = (r: Report): Item[] => {
+  const own = r.sources.filter(x => x.kind === "own"), rest = r.sources.filter(x => x.kind !== "own");
+  return (own.length ? [...rest, { name: KINDS.own!, kind: "own", n: own.reduce((a, x) => a + x.n, 0) }] : rest).sort((a, b) => b.n - a.n).map(x => ({ key: x.name + x.kind, label: sourceLabel(x.name, x.kind), n: x.n }));
+};
 export const places = (r: Pick<Report, "countries">): Item[] => r.countries.map(c => ({ key: c.name, label: <><Flag cc={c.name} /><span>{countryName(c.name)}</span></>, n: c.n }));
 export const devices = (r: Report): Item[] => r.devices.map(d => ({ key: d.name, label: withIcon(DEVICE_ICON[d.name], d.name === "mobile" ? "Phone" : d.name === "desktop" ? "Laptop or desktop" : "Tablet"), n: d.n }));
 export const kinds = (r: Report): Item[] => { const m = new Map<string, number>(); for (const s of r.sources) m.set(s.kind ?? "direct", (m.get(s.kind ?? "direct") ?? 0) + s.n); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: withIcon(KIND_ICON[k], KINDS[k] ?? k), n })); };

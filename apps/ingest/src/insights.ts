@@ -1,6 +1,6 @@
 import type { Env, Site } from "./index.ts";
-import { originOf } from "./index.ts";
-import { HUMAN, PAGE, report, SITES } from "./report.ts";
+import { originOf, rootOf } from "./index.ts";
+import { HUMAN, markOwn, PAGE, report, SITES } from "./report.ts";
 import type { Alert, Games, Goal, GoalResult, Insights, PageDetail, Report, Shared } from "./types.ts";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const VIEWS = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN}`;
@@ -119,7 +119,7 @@ export const alerts = async (db: D1Database, sites: string[]): Promise<Alert[]> 
 
 const n = new Intl.NumberFormat("en"), views = (x: number) => `${n.format(x)} ${x === 1 ? "view" : "views"}`;
 /** Hourly. Compares the last hours with the same hours on the days before, and stores (then sends) what stands out. */
-export async function check(env: Pick<Env, "DB" | "ALERT_URL">, sites: string[], now: number): Promise<Alert[]> {
+export async function check(env: Pick<Env, "DB" | "ALERT_URL"> & Partial<Pick<Env, "SITES">>, sites: string[], now: number): Promise<Alert[]> {
   const { DB: db } = env, run = runner(db, sites, now - 8 * DAY, now), found: Omit<Alert, "at">[] = [], day = new Date(now).toISOString().slice(0, 10);
   const [quiet, busy] = await db.batch<Row>([
     // Views in the last 6 hours, and the usual number for these 6 hours over the 7 days before.
@@ -135,7 +135,7 @@ export async function check(env: Pick<Env, "DB" | "ALERT_URL">, sites: string[],
   const time = new Date(now);
   if (time.getUTCDay() === 1 && time.getUTCHours() === 3) {
     const r = await report(db, sites, 7, 0, now - 4 * HOUR), t = r.totals, was = r.previous.visits, p = was ? Math.round((t.visits - was) / was * 100) : undefined;
-    if (t.visits) found.push({ id: `week ${day}`, kind: "week", title: "Your week", detail: `${n.format(t.visits)} visits${p === undefined ? "" : p === 0 ? ", the same as the week before" : `, ${Math.abs(p)}% ${p > 0 ? "more" : "fewer"} than the week before`}. Most read: ${r.pages[0]?.name}. Biggest source: ${r.sources[0]?.name}.` });
+    if (t.visits) found.push({ id: `week ${day}`, kind: "week", title: "Your week", detail: `${n.format(t.visits)} visits${p === undefined ? "" : p === 0 ? ", the same as the week before" : `, ${Math.abs(p)}% ${p > 0 ? "more" : "fewer"} than the week before`}. Most read: ${r.pages[0]?.name}. Biggest source: ${(env.SITES ? markOwn(r.sources, rootOf(env.SITES, sites[0]!)) : r.sources).find(s => s.kind !== "own")?.name ?? "Direct"}.` });
   }
   const fresh: Alert[] = [];
   for (const a of found) {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { context, sourceOf } from "../src/context.ts";
-import { forgetPlaces, live, report } from "../src/report.ts";
+import { forgetPlaces, live, markOwn, report } from "../src/report.ts";
 
 const SITE = "https://a.example", PASSWORD = "correct horse battery";
 function d1() {
@@ -128,4 +128,8 @@ test("a site's parts are reported inside it, with their address on each page", a
   assert.deepEqual(r.entries.map(p => p.name).sort(), ["/", "games.a.example/"]);
   assert.deepEqual(r.sites.map(p => [p.name, p.n]), [["a.example", 1], ["games.a.example", 1]]);
   assert.deepEqual((await live(DB, ["site_a", "site_g"], NOW)).map(v => v.trail[0]!.path), ["games.a.example/", "/"]);
+});
+test("links from the owner's own addresses are not an outside source", () => {
+  const kinds = (names: string[]) => markOwn(names.map(name => ({ name, kind: "referral" })), "a.example").map(s => s.kind);
+  assert.deepEqual(kinds(["a.example", "old.a.example", "nota.example", "a.example.evil.com"]), ["own", "own", "referral", "referral"]); assert.equal(markOwn([{ name: "a.example", kind: "campaign" }], "a.example")[0]!.kind, "campaign");
 });

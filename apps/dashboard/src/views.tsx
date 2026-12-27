@@ -59,9 +59,10 @@ function Remove({ what, onRemove }: { what: string; onRemove(): void }) {
 }
 
 export function SourcesView({ r }: ViewProps) {
-  const ai = r.sources.filter(s => s.kind === "ai"), n = ai.reduce((a, s) => a + s.n, 0), v = r.totals.visits;
+  const own = r.sources.filter(s => s.kind === "own"), ai = r.sources.filter(s => s.kind === "ai"), n = ai.reduce((a, s) => a + s.n, 0), v = r.totals.visits;
   return <><div className="cols two"><Ranked title="Kinds of source" unit="Visits" items={kinds(r)} total={v} empty="No visits in this period." /><Ranked title={n ? `AI assistants sent ${share(n, v)} of visits` : "AI assistants"} unit="Visits" items={plain(ai)} empty="No one has arrived from an AI assistant in this period. Being quoted without a click can't be seen from your site." /></div>
-    <div className="cols two"><Ranked title="All sources" unit="Visits" items={sources(r)} total={v} limit={15} empty="No visits in this period." /><Ranked title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div></>;
+    <div className="cols two"><Ranked title="All sources" unit="Visits" items={sources(r)} total={v} limit={15} empty="No visits in this period." /><Ranked title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div>
+    {own.length > 0 && <><Ranked title="Your own sites" unit="Visits" items={plain(own)} limit={8} empty="" /><p className="foot">Links from your other addresses. The browser only says which address came last, so where these people first came from isn't known.</p></>}</>;
 }
 export function AudienceView({ r, site, days, onError }: ViewProps) {
   const v = r.totals.visits;
