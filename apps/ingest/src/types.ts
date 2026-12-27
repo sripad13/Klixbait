@@ -1,8 +1,8 @@
 // The dashboard API. Shared with apps/dashboard, so keep it free of Workers types.
 export type Count = { name: string; kind?: string | null; n: number };
-export type Totals = { visits: number; views: number; /** visits with one page and nothing else */ bounces: number; events: number; seconds: number | null };
+export type Totals = { visits: number; views: number; /** visits with one page and nothing else */ bounces: number; events: number; seconds: number | null; /** visits Kliqbaits counted itself, when some of `visits` were imported; bounces only make sense against these */ own?: number };
 export type Report = {
-  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null;
+  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null; /** the last day that came only from Google Analytics, and the first */ imported?: string; since?: string;
   series: { t: number; visits: number; views: number }[];
   /** Visits per web address: one entry unless other sites are reported inside this one. */ sites: Count[];
   sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number; /** as the page calls itself; missing in the 12-month view */ title?: string | null })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
@@ -36,3 +36,5 @@ export type SearchWords = { state: "setup" | "connect" | "reconnect" | "refused"
 /** Who is signed in and what they may see. The owner has no email here. */
 export type Me = { owner: boolean; email?: string; verified?: boolean; provider?: string; sites: { id: string; name: string }[] };
 export type Member = { id: string; email: string; verified: number; provider: string; created: number; origin: string | null };
+/** `done`: the days imported so far. `found`: the property that measured each address. */
+export type ImportState = { done?: { from: string; to: string } } & ({ state: "setup" | "connect" | "reconnect" | "refused" } | { state: "ready" | "nothing"; found: { site: string; host: string; property: string; name: string; visits: number }[]; months: string[] });

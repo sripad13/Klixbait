@@ -21,6 +21,9 @@ export async function stories(db: D1Database, sites: string[], from: number, now
   for (const r of hours!.results as { name: string; start: number; title: string | null; h: number; n: number }[]) {
     let s = found.get(r.name); if (!s) found.set(r.name, s = { title: r.title, start: r.start, per: Array(24).fill(0) as number[] }); s.per[r.h] = r.n;
   }
+  // Older stories from Google Analytics fill in what is usual until there are enough of our own.
+  const older = await db.prepare(`SELECT ${PAGE} AS name, title, start, hours FROM ga_stories WHERE ${SITES} AND start >= ?2`).bind(JSON.stringify(sites), now - HISTORY).all<{ name: string; title: string | null; start: number; hours: string }>();
+  for (const r of older.results) { const mine = found.get(r.name); if (!mine || mine.start > r.start) found.set(r.name, { title: r.title ?? mine?.title ?? null, start: r.start, per: JSON.parse(r.hours) as number[] }); }
   /** Views by the end of each hour; [0] is the start. */
   const curve = (per: number[]) => per.reduce((a, n) => [...a, a[a.length - 1]! + n], [0]);
   const all = [...found].map(([name, s]) => ({ name, ...s, sum: curve(s.per), done: now - s.start >= DAY })), past = all.filter(s => s.done);

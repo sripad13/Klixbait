@@ -35,7 +35,7 @@ pnpm --filter @klixbait/ingest dev
 pnpm --filter @klixbait/dashboard exec vite --mode sample   # dashboard with invented data
 ```
 ## Google search words
-Optional secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: an OAuth client for a web application, with the return address `https://kliqbaits.falsewinger.com/api/google/callback` and the Search Console API turned on. Publish the consent screen ("In production"), or Google ends the connection every seven days. The owner then connects from the Search page. The token is stored encrypted with a key made from `DASHBOARD_PASSWORD`, so changing the password means connecting again.
+Optional secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: an OAuth client for a web application, with the return address `https://kliqbaits.falsewinger.com/api/google/callback` and the Search Console API turned on. Publish the consent screen ("In production"), or Google ends the connection every seven days. The owner then connects from the Search page. The token is stored encrypted with a key made from `DASHBOARD_PASSWORD`, so changing the password means connecting again. The History page uses the same client to import past figures: turn on the Google Analytics Data API and the Google Analytics Admin API too, and run `migrations/0007_import.sql` before deploying.
 
 ## Accounts
 Three people besides the owner can sign up, with one website each (`MAX_USERS` in `apps/ingest/src/accounts.ts`). The owner still signs in with `DASHBOARD_PASSWORD`, from "Owner login" at the foot of the front page, and manages accounts under More, Account.

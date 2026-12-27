@@ -66,7 +66,7 @@ export async function removeSite(db: D1Database, user: string): Promise<void> {
   const site = (await account(db, user))?.site; if (!site) return;
   // The site first: from then on nothing new is taken in for it.
   await db.prepare("DELETE FROM user_sites WHERE user_id = ?").bind(user).run(); forget();
-  await db.batch([...["events", "leaves", "daily", "notes", "goals", "alerts", "shares"].map(t => db.prepare(`DELETE FROM ${t} WHERE site_id = ?`).bind(site)), db.prepare("DELETE FROM settings WHERE key = ?").bind("google:" + user)]);
+  await db.batch([...["events", "leaves", "daily", "notes", "goals", "alerts", "shares", "ga_stories"].map(t => db.prepare(`DELETE FROM ${t} WHERE site_id = ?`).bind(site)), db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?)").bind("google:" + user, "ga:" + user, "history:" + site)]);
 }
 export async function removeUser(db: D1Database, user: string): Promise<void> {
   await removeSite(db, user); await db.batch([db.prepare("DELETE FROM push WHERE owner = ?").bind(user), db.prepare("DELETE FROM users WHERE id = ?").bind(user)]);

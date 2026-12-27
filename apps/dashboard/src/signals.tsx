@@ -52,8 +52,8 @@ export function StoriesView({ site, days, onError }: ViewProps) {
 
 // Google search words
 const place = (p: number | null) => p === null ? "–" : p.toFixed(1), day = (d: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(Date.parse(d));
-const Setup = ({ children, title, action }: { title: string; children: ReactNode; action?: ReactNode }) => <div className="notice"><h2>{title}</h2>{children}{action}</div>;
-const Connect = ({ text }: { text: string }) => <a className="primary" href="/api/google/start">{text}</a>;
+export const Setup = ({ children, title, action }: { title: string; children: ReactNode; action?: ReactNode }) => <div className="notice"><h2>{title}</h2>{children}{action}</div>;
+export const Connect = ({ text, history }: { text: string; history?: boolean }) => <a className="primary" href={"/api/google/start" + (history ? "?for=history" : "")}>{text}</a>;
 export function SearchView({ site, days, onError }: ViewProps) {
   const { data, error, reload } = useApi<SearchWords>("search?" + query(site, days), onError), [by, setBy] = useState<"words" | "near" | "pages">("words");
   const near = useMemo(() => data?.state === "ready" ? data.words.filter(w => w.position !== null && w.position > 3.5 && w.position <= 15).sort((a, b) => b.shown - a.shown) : [], [data]);

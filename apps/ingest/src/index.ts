@@ -3,13 +3,14 @@ import { consume } from "./consume.ts";
 import { context, isBot, sourceOf, type Context, type Source } from "./context.ts";
 import { bots, clear, isLife, settle, validAlive, verdict, type Life } from "./bots.ts";
 import { account, addSite, enter, me, people, placesLeft, removeSite, removeUser, signIn, signUp, twin, userSites, withPeople } from "./accounts.ts";
-import { googleAddress, googlePerson, googleReady, keepSearch, searchWords } from "./google.ts";
+import { googleAddress, googlePerson, googleReady, boxFor, keepAccess, openBox, searchWords } from "./google.ts";
+import { forgetImport, importMonth, importState, importStories, withImport } from "./import.ts";
 import { appleAddress, applePerson, appleReady, go, redeem, ticket, usedTicket, type AppleEnv } from "./oauth.ts";
 import { addDevice, pushKeys, removeDevice, wake } from "./push.ts";
 import { stories } from "./stories.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
 import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./report.ts";
-import { addNote, lastYear, notes, rollUp, yearReport } from "./history.ts";
+import { addNote, lastYear, notes, rollUp, yearReport, dayOf, yearBefore } from "./history.ts";
 import type { Report } from "./types.ts";
 import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
 export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_LOGIN?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
@@ -63,8 +64,9 @@ const MAX_BODY = 4000, YEAR = 365;
 /** Up to 90 days come straight from the events; the year comes from the daily totals. */
 async function anyReport(env: Env, ids: string[], days: number, offset: number, now: number): Promise<Report> {
   const own = Number(env.TIME_OFFSET ?? 0);
-  const r = days === YEAR ? await yearReport(env.DB, ids, Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host])), own, now) : await report(env.DB, ids, days, offset, now);
-  return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR ? r.lastYear : await lastYear(env.DB, ids, r.from, now, own) };
+  const hosts = Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host]));
+  const r = await withImport(env.DB, ids, hosts, days === YEAR ? await yearReport(env.DB, ids, hosts, own, now) : await report(env.DB, ids, days, offset, now), days, offset);
+  return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR ? r.lastYear : r.since && yearBefore(dayOf(r.from, own)) < r.since ? null : await lastYear(env.DB, ids, r.from, now, own) };
 }
 /** Private dashboard API. Everything except signing in needs the session cookie. */
 async function api(request: Request, all: Env, url: URL): Promise<Response> {
@@ -92,12 +94,13 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   }
   if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
     const google = url.pathname.includes("google"); if (!(google ? googleLogin(all) : appleReady(all))) return go(url.origin + "/#login");
-    const t = await ticket(secret, "login", now); return go(google ? googleAddress(all, url.origin, t.state, false) : appleAddress(all, url.origin, t.state), t.cookie);
+    const t = await ticket(secret, "login", now); return go(google ? googleAddress(all, url.origin, t.state, "login") : appleAddress(all, url.origin, t.state), t.cookie);
   }
   if (route === "GET /api/google/callback" || route === "POST /api/apple/callback") {
     const google = url.pathname.includes("google"), form = google ? url.searchParams : new URLSearchParams((await request.text()).slice(0, 8000)), code = form.get("code"), why = await redeem(secret, form.get("state"), request.headers.get("cookie"), now), home = (hash: string, ...c: string[]) => go(url.origin + "/#" + hash, usedTicket, ...c);
-    // "search" or "search-<account>": whose Search Console was asked for is part of the signed ticket.
-    if (google && why?.startsWith("search")) { if (code) await keepSearch(all, secret, url.origin, code, why.slice(7)); return home("search"); }
+    // "search-<account>" or "history-<account>", empty for the owner: whose figures were asked for is part of the signed ticket.
+    const [what, whose = ""] = (why ?? "").split("-");
+    if (google && (what === "search" || what === "history")) { if (code) await keepAccess(all, secret, url.origin, code, what === "search" ? boxFor(whose) : "ga:" + whose); return home(what); }
     if (why !== "login" || !code || (google && !googleLogin(all))) return home("login=cancelled");
     const who = google ? await googlePerson(all, url.origin, code, now) : await applePerson(all, url.origin, code, now); if (!who) return home("login=cancelled");
     if (who.verified && all.OWNER_EMAIL && who.email === all.OWNER_EMAIL.trim().toLowerCase()) return home("overview", await sessionCookie(secret, now));
@@ -118,7 +121,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   }
   if (route === "GET /api/google/start") {
     if (!googleReady(env)) return go(url.origin + "/#search");
-    const t = await ticket(secret, user ? "search-" + user : "search", now); return go(googleAddress(env, url.origin, t.state, true), t.cookie);
+    const purpose = url.searchParams.get("for") === "history" ? "history" : "search", t = await ticket(secret, `${purpose}-${user}`, now); return go(googleAddress(env, url.origin, t.state, purpose), t.cookie);
   }
   // Alerts on this phone or laptop, for all of the account's sites at once.
   if (route === "GET /api/push") return json({ key: (await pushKeys(env.DB)).public });
@@ -144,6 +147,19 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   if (route === "POST /api/goals" || route === "POST /api/shares" || route === "POST /api/notes") {
     const given = await body(), made = route === "POST /api/goals" ? await addGoal(env.DB, site, given) : route === "POST /api/notes" ? await addNote(env.DB, site, given) : await addShare(env.DB, site, given, now);
     return "error" in made ? json(made, 400) : json(made);
+  }
+  // History from Google Analytics comes in small steps, because one request may only do so much.
+  if (route === "GET /api/history") return json(await importState(env, secret, env.SITES, ids, user, now));
+  if (route === "DELETE /api/history") { await forgetImport(env.DB, ids); return json({ ok: true }); }
+  if (route === "POST /api/history") {
+    const b = (await body() ?? {}) as { step?: unknown; of?: unknown; property?: unknown; month?: unknown; part?: unknown }, own = Number(env.TIME_OFFSET ?? 0);
+    // The connection is only for the import, so it goes once that is done.
+    if (b.step === "finish") { await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind("ga:" + user).run(); return json({ ok: true }); }
+    if (typeof b.of !== "string" || !ids.includes(b.of) || typeof b.property !== "string" || !/^properties\/\d{1,20}$/.test(b.property)) return json({ error: "bad_import" }, 400);
+    const access = await openBox(env, secret, "ga:" + user); if (!access) return json({ error: "import_ended" }, 409);
+    const got = b.step === "month" && typeof b.month === "string" && /^20\d\d-(0[1-9]|1[0-2])$/.test(b.month) ? await importMonth(env, access, b.of, env.SITES[b.of]!, b.property, b.month, own, now)
+      : b.step === "stories" && Number.isInteger(b.part) && (b.part as number) >= 0 && (b.part as number) < 5 ? await importStories(env, access, b.of, env.SITES[b.of]!, b.property, b.part as number, own, now) : null;
+    return got === null ? json({ error: "bad_import" }, 400) : got === undefined ? json({ error: "import_failed" }, 502) : json({ n: got });
   }
   if (request.method === "GET" && ["report", "insights", "games", "goals", "page", "bots", "stories", "search"].includes(url.pathname.slice(5))) {
     if (!goodRange(days, offset, route === "GET /api/report")) return json({ error: "bad_range" }, 400);

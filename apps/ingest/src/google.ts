@@ -4,7 +4,8 @@ import { person } from "./oauth.ts";
 import { setting } from "./push.ts";
 import type { SearchWords, Word } from "./types.ts";
 export type GoogleEnv = { DB: D1Database; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string };
-const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly", API = "https://www.googleapis.com/webmasters/v3/sites", DAY = 86_400_000;
+export type Purpose = "login" | "search" | "history";
+const SCOPES: Record<Purpose, string> = { login: "openid email", search: "https://www.googleapis.com/auth/webmasters.readonly", history: "https://www.googleapis.com/auth/analytics.readonly" }, API = "https://www.googleapis.com/webmasters/v3/sites", DAY = 86_400_000;
 const enc = new TextEncoder(), b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)), bytes = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 // The long-lived token is stored encrypted with a key made from the dashboard password, so a copy of the database alone can't use it.
@@ -17,22 +18,27 @@ export async function unlock(secret: string, box: string): Promise<string | unde
 }
 
 const BACK = "/api/google/callback";
-/** One return address for both uses, so Google Cloud needs only one: "login" asks who someone is, "search" for their Search Console. */
-export function googleAddress(env: GoogleEnv, home: string, state: string, search: boolean): string {
-  const to = new URL("https://accounts.google.com/o/oauth2/v2/auth"), more: Record<string, string> = search ? { access_type: "offline", prompt: "consent" } : { prompt: "select_account" };
-  for (const [k, v] of Object.entries({ client_id: env.GOOGLE_CLIENT_ID!, redirect_uri: home + BACK, response_type: "code", scope: search ? SCOPE : "openid email", state, ...more })) to.searchParams.set(k, v);
+/** One return address for every use, so Google Cloud needs only one. "login" asks who someone is; the others for read access, one at a time. */
+export function googleAddress(env: GoogleEnv, home: string, state: string, purpose: Purpose): string {
+  const to = new URL("https://accounts.google.com/o/oauth2/v2/auth"), more: Record<string, string> = purpose === "login" ? { prompt: "select_account" } : { access_type: "offline", prompt: "consent" };
+  for (const [k, v] of Object.entries({ client_id: env.GOOGLE_CLIENT_ID!, redirect_uri: home + BACK, response_type: "code", scope: SCOPES[purpose], state, ...more })) to.searchParams.set(k, v);
   return to.href;
 }
 export const googleReady = (env: GoogleEnv) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-export async function keepSearch(env: GoogleEnv, secret: string, home: string, code: string, user: string): Promise<void> {
+export async function keepAccess(env: GoogleEnv, secret: string, home: string, code: string, box: string): Promise<void> {
   const got = await tokens(env, { grant_type: "authorization_code", code, redirect_uri: home + BACK });
-  if (got?.refresh_token) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(boxFor(user), await lock(secret, got.refresh_token)).run();
+  if (got?.refresh_token) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(box, await lock(secret, got.refresh_token)).run();
+}
+/** A fresh key from a kept connection: undefined if there is none, "" if Google no longer accepts it. */
+export async function openBox(env: GoogleEnv, secret: string, box: string): Promise<string | undefined> {
+  const kept = await setting(env.DB, box); if (!kept) return undefined;
+  const refresh = await unlock(secret, kept); return (refresh && (await tokens(env, { grant_type: "refresh_token", refresh_token: refresh }))?.access_token) || "";
 }
 export async function googlePerson(env: GoogleEnv, home: string, code: string, now: number): Promise<Person | undefined> {
   return person("google", (await tokens(env, { grant_type: "authorization_code", code, redirect_uri: home + BACK }))?.id_token, env.GOOGLE_CLIENT_ID!, now);
 }
 /** Each account's Google connection is its own. */
-const boxFor = (user: string) => user ? "google:" + user : "google";
+export const boxFor = (user: string) => user ? "google:" + user : "google";
 async function tokens(env: GoogleEnv, form: Record<string, string>): Promise<{ access_token?: string; refresh_token?: string; id_token?: string } | undefined> {
   const res = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID!, client_secret: env.GOOGLE_CLIENT_SECRET!, ...form }) });
   if (!res.ok) { console.error("kliqbaits: Google sign-in refused", res.status); return undefined; }
@@ -51,12 +57,12 @@ const date = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** `hosts`: the main one first; pages of the others keep their address, as everywhere in the dashboard. */
 export async function searchWords(env: GoogleEnv, secret: string, hosts: string[], days: number, now: number, user = ""): Promise<SearchWords> {
   if (!googleReady(env)) return { state: "setup" };
-  const box = await setting(env.DB, boxFor(user)); if (!box) return { state: "connect" };
   // Google finishes its figures after two to three days.
   const to = now - 3 * DAY, from = to - (days - 1) * DAY;
   const store = (globalThis as { caches?: { default?: Cache } }).caches?.default, key = `https://kliqbaits.cache/search/${user || "owner"}/${encodeURIComponent(hosts.join(","))}/${date(from)}/${date(to)}`;
+  if (!await setting(env.DB, boxFor(user))) return { state: "connect" };
   const kept = await store?.match(key); if (kept) return kept.json();
-  const refresh = await unlock(secret, box), access = refresh && (await tokens(env, { grant_type: "refresh_token", refresh_token: refresh }))?.access_token; if (!access) return { state: "reconnect" };
+  const access = await openBox(env, secret, boxFor(user)); if (!access) return { state: "reconnect" };
   const call = async <T,>(url: string, body?: unknown): Promise<T | undefined> => {
     const res = await fetch(url, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + access, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     if (!res.ok) { console.error("kliqbaits: Search Console said", res.status); return undefined; } return res.json();

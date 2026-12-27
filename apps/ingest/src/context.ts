@@ -27,6 +27,9 @@ export function sourceOf(url: string, referrer: string | undefined, origin: stri
   let host = utm;
   if (!host && referrer) try { const r = new URL(referrer); if (r.origin !== origin && /^https?:$/.test(r.protocol)) host = r.hostname.toLowerCase(); } catch { /* unusable referrer */ }
   if (!host) return { campaign };
-  const hit = KNOWN.find(([test]) => test.test(host));
-  return hit ? { source: hit[1], kind: hit[2], campaign } : { source: host.replace(/^www\./, ""), kind: utm ? "campaign" : "referral", campaign };
+  const [source, kind] = sourceName(host, !!utm); return { source, kind, campaign };
+}
+/** The name and kind for a host or a campaign's source. */
+export function sourceName(from: string, campaign: boolean): [string, NonNullable<Source["kind"]>] {
+  const host = from.trim().toLowerCase().slice(0, 80), hit = KNOWN.find(([test]) => test.test(host)); return hit ? [hit[1], hit[2]] : [host.replace(/^www\./, ""), campaign ? "campaign" : "referral"];
 }
