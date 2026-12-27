@@ -7,14 +7,16 @@ import { googleAddress, googlePerson, googleReady, boxFor, keepAccess, openBox, 
 import { forgetImport, importMonth, importState, importStories, withImport } from "./import.ts";
 import { appleAddress, applePerson, appleReady, go, redeem, ticket, usedTicket, type AppleEnv } from "./oauth.ts";
 import { addDevice, pushKeys, removeDevice, wake } from "./push.ts";
-import { keep } from "./keep.ts";
+import { forgetReads, keep, Resting, type Ask } from "./keep.ts";
 import { stories } from "./stories.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
 import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./report.ts";
-import { addNote, lastYear, notes, rollUp, yearReport, dayOf, yearBefore } from "./history.ts";
+import { dayOf, yearBefore } from "./day.ts";
+import { addNote, daysReport, lastYear, notes, rollUp } from "./history.ts";
 import type { Report } from "./types.ts";
-import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
-export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_LOGIN?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
+import { addGoal, addShare, alerts, check, goals, onePage, sharedReport } from "./insights.ts";
+import { games, insights } from "./reading.ts";
+export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_LOGIN?: string; TIME_OFFSET?: number; /** rows the database may read a day; 0 on the paid plan */ DAILY_READS?: number; SITES: Record<string, Site> }
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
@@ -62,18 +64,19 @@ function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]):
 /** Signing in with Google has its own switch, so it can be off while the search words keep their connection. */
 const googleLogin = (env: Env) => env.GOOGLE_LOGIN === "on" && googleReady(env);
 const MAX_BODY = 4000, YEAR = 365;
-/** Up to 90 days come straight from the events; the year comes from the daily totals. */
-async function anyReport(env: Env, ids: string[], days: number, offset: number, now: number): Promise<Report> {
+const hostsOf = (sites: Env["SITES"], ids: string[]) => Object.fromEntries(ids.map(id => [id, new URL(originOf(sites[id]!)).host]));
+/** The last 24 hours come from the visits themselves, longer periods from the daily totals. */
+async function anyReport(env: Env, db: D1Database, ids: string[], days: number, offset: number, now: number): Promise<Report> {
   const own = Number(env.TIME_OFFSET ?? 0);
-  const hosts = Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host]));
-  const r = await withImport(env.DB, ids, hosts, days === YEAR ? await yearReport(env.DB, ids, hosts, own, now) : await report(env.DB, ids, days, offset, now), days, offset);
-  return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR ? r.lastYear : r.since && yearBefore(dayOf(r.from, own)) < r.since ? null : await lastYear(env.DB, ids, r.from, now, own) };
+  const r = days === 1 ? await report(db, ids, 1, offset, now) : await withImport(db, ids, await daysReport(db, ids, hostsOf(env.SITES, ids), days, own, now, offset), days, own);
+  return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR || (r.since && yearBefore(dayOf(r.from, own)) < r.since) ? null : await lastYear(db, ids, r.from, now, own) };
 }
 /** Private dashboard API. Everything except signing in needs the session cookie. */
 async function api(request: Request, all: Env, url: URL): Promise<Response> {
   const secret = all.DASHBOARD_PASSWORD, now = Date.now(), route = request.method + " " + url.pathname;
   if (!ready(secret)) return json({ error: "not_configured" }, 503);
   const body = async () => { const raw = await request.text(); try { return raw.length <= MAX_BODY ? JSON.parse(raw) as unknown : null; } catch { return null; } };
+  const limit = Number(all.DAILY_READS ?? 0), resting = (e: unknown) => { if (e instanceof Resting) return null; throw e; };
   const welcome = async (user: string) => json({ ok: true }, 200, { "set-cookie": await sessionCookie(secret, now, user) });
   if (route === "GET /api/start") return json({ google: googleLogin(all), apple: appleReady(all), left: await placesLeft(all.DB) });
   if (route === "POST /api/login" || route === "POST /api/signin" || route === "POST /api/signup") {
@@ -90,7 +93,8 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
     const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
     const everyone = await withPeople(all, now);
     if (!goodRange(days, offset, true)) return json({ error: "bad_range" }, 400);
-    const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => keep(all.DB, ids, `report/${days}/${offset}`, periodStart(1, offset, now) - (days - 1) * 86_400_000, false, () => anyReport(everyone, ids, days, offset, now)));
+    const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => keep(all.DB, { key: `report/${days}/${offset}`, ids, from: 0, fresh: false, who: "link", now, limit }, db => anyReport(everyone, db, ids, days, offset, now))).catch(resting);
+    if (found === null) return json({ error: "resting" }, 503);
     return found ? json({ ...found, site: new URL(originOf(everyone.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
   }
   if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
@@ -164,17 +168,14 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   }
   if (request.method === "GET" && ["report", "insights", "games", "goals", "page", "bots", "stories", "search"].includes(url.pathname.slice(5))) {
     if (!goodRange(days, offset, route === "GET /api/report")) return json({ error: "bad_range" }, 400);
-    // The browser asks past the kept copy when someone presses "Try again" or changed something.
-    const from = periodStart(days, offset, now), what = url.pathname.slice(5), kept = <T,>(make: () => Promise<T>) => days === 1 ? make() : keep(env.DB, ids, `${what}/${days}/${offset}`, from, (request.headers.get("cache-control") ?? "").includes("no-cache"), make);
-    if (route === "GET /api/report") return json(await kept(() => anyReport(env, ids, days, offset, now)));
-    if (route === "GET /api/insights") return json(await kept(() => insights(env.DB, ids, from, now, offset)));
-    if (route === "GET /api/games") return json(await games(env.DB, ids, from, now));
-    if (route === "GET /api/goals") return json((await goals(env.DB, ids, from, now)).map(g => ({ ...g, sources: markOwn(g.sources, rootOf(env.SITES, site)) })));
-    if (route === "GET /api/bots") return json(await kept(() => bots(env.DB, ids, from, now)));
-    if (route === "GET /api/stories") return json(await kept(() => stories(env.DB, ids, from, now, offset)));
-    if (route === "GET /api/search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now, user));
-    const page = await onePage(env.DB, env.SITES, ids, url.searchParams.get("name") || "", from, now);
-    return page ? json(page) : json({ error: "unknown_page" }, 404);
+    // Whole days are the owner's, as in the daily totals; only the last 24 hours follow the viewer's clock.
+    const what = url.pathname.slice(5), own = Number(env.TIME_OFFSET ?? 0), clock = days === 1 ? offset : own, from = periodStart(days, clock, now), hosts = hostsOf(env.SITES, ids), name = url.searchParams.get("name") || "";
+    if (what === "search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now, user));
+    // Goals can change at any time, so they aren't kept.
+    const ask: Ask = { key: `${what}/${days}/${offset}${what === "page" ? "/" + encodeURIComponent(name) : ""}`, ids, from, fresh: what === "goals" || (request.headers.get("cache-control") ?? "").includes("no-cache"), who: user, now, limit };
+    const made = await keep<unknown>(env.DB, ask, async db => what === "report" ? anyReport(env, db, ids, days, offset, now) : what === "insights" ? insights(db, ids, from, now, clock) : what === "games" ? games(db, ids, from, now, clock) : what === "bots" ? bots(db, ids, hosts, from, now, clock) : what === "stories" ? stories(db, ids, from, now, own)
+      : what === "goals" ? (await goals(db, ids, from, now)).map(g => ({ ...g, sources: markOwn(g.sources, rootOf(env.SITES, site)) })) : await onePage(db, env.SITES, ids, name, from, now, clock) ?? { error: "unknown_page" }).catch(resting);
+    return made === null ? json({ error: "resting" }, 503) : json(made, (made as { error?: string }).error ? 404 : 200);
   }
   return json({ error: "not_found" }, 404);
 }
@@ -229,13 +230,14 @@ export default {
     const { owners } = await userSites(own, event.scheduledTime), env = await withPeople(own, event.scheduledTime);
     // The clean-up comes first, so a failing check can never keep city data longer than promised.
     await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
+    if (new Date(event.scheduledTime).getUTCHours() === 3) await forgetReads(env.DB, event.scheduledTime);
     await settle(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await rollUp(env.DB, Object.keys(env.SITES), Number(env.TIME_OFFSET ?? 0), event.scheduledTime);
     const awake = new Set<string>();
     for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") {
       const owner = owners.get(id) ?? "";
       // ALERT_URL is the owner's own channel.
-      if ((await check(owner ? { DB: env.DB, SITES: env.SITES } : env, withParts(env.SITES, id), event.scheduledTime)).length) awake.add(owner);
+      if ((await check(owner ? { DB: env.DB, SITES: env.SITES } : env, withParts(env.SITES, id), event.scheduledTime, Number(env.TIME_OFFSET ?? 0))).length) awake.add(owner);
     }
     for (const owner of awake) await wake(env.DB, event.scheduledTime, undefined, owner);
   },

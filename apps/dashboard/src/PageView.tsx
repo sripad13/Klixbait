@@ -54,6 +54,6 @@ export default function PageView({ site, days, name, onError, period }: { site: 
     </Section>
     <div className="cols"><Ranked title="Before this page" unit="Times" items={p.before.map(x => step(x, "Started the visit here"))} empty="Nothing recorded." /><Ranked title="After this page" unit="Times" items={p.after.map(x => step(x, "Left this site"))} empty="Nothing recorded." />
       <Ranked title="Links to other addresses" unit="Times" items={p.out.map(x => ({ key: x.name, label: <span>{x.name}</span>, n: x.n, href: x.name.includes("/") ? pageLink(x.name) : undefined }))} empty="No one has followed a link to another address, such as your games, from here." /></div>
-    {steps > 0 && <p className="foot">{share(left, steps)} of the time, this is the last page of the visit.</p>}
+    {steps > 0 && <p className="foot">{share(left, steps)} of the time, this is the last page of the visit.{p.latest !== undefined && ` The pages before and after come from the site's latest ${num.format(p.latest)} page views.`}</p>}
   </>;
 }

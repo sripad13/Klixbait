@@ -5,8 +5,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { hourAt, importMonth, importStories, published, withImport } from "../src/import.ts";
-import { yearReport } from "../src/history.ts";
+import { daysReport } from "../src/history.ts";
 import { report } from "../src/report.ts";
+const yearReport = (db: D1Database, ids: string[], hosts: Record<string, string>, offset: number, now: number) => daysReport(db, ids, hosts, 365, offset, now);
 import { stories } from "../src/stories.ts";
 
 const SITE = "https://a.example", GAMES = "https://games.a.example", SITES = { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" } }, IDS = ["site_a", "site_g"], HOSTS = { site_a: "a.example", site_g: "games.a.example" }, PASSWORD = "correct horse battery", IST = 330;
@@ -35,19 +36,19 @@ const december = (a: Ask) => { const only = (r: ReturnType<typeof row>[]) => r.f
 test("imported days stop where Kliqbaits' own begin, and a second import changes nothing", async () => {
   const { db, DB } = d1(), env = { DB }; add(db, { path: "/a/", country: "IN", device: "mobile", browser: "Safari", source: "Google", source_kind: "search" }); add(db, { path: "/a/", bot: "auto" });
   const go = () => google(december, () => importMonth(env, "t", "site_a", SITE, "properties/1", "2026-12", IST, NOW)); assert.equal(await go(), 30, "the 27th is Kliqbaits' own"); const once = db.prepare("SELECT * FROM daily ORDER BY day, dim, name").all(); await go(); assert.deepEqual(db.prepare("SELECT * FROM daily ORDER BY day, dim, name").all(), once);
-  const r = await withImport(DB, IDS, HOSTS, await report(DB, IDS, 7, IST, NOW), 7, IST);
+  const r = await withImport(DB, IDS, await daysReport(DB, IDS, HOSTS, 7, IST, NOW), 7, IST);
   assert.deepEqual([r.totals.visits, r.totals.views, r.totals.own, r.imported], [31, 76, 1, "2026-12-26"]); assert.deepEqual(r.series.slice(-3).map(p => p.visits), [10, 20, 1]);
   assert.deepEqual(r.sources.map(s => [s.name, s.kind, s.n]), [["Google", "search", 11], ["Direct", "direct", 5], ["newsletter", "campaign", 2], ["old.a.example", "referral", 1]]);
   assert.deepEqual(r.pages.map(p => [p.name, p.n, p.visits]), [["/a/", 39, 18]]); assert.deepEqual(r.countries.map(c => [c.name, c.n]), [["IN", 16]]); assert.deepEqual(r.devices.map(c => [c.name, c.n]), [["mobile", 15]]); assert.deepEqual(r.browsers.map(c => [c.name, c.n]), [["Safari", 11], ["Other", 2]]);
-  db.prepare("INSERT INTO settings (key, value) VALUES ('history:site_g', '{\"from\":\"2026-12-20\",\"to\":\"2026-12-27\"}')").run(); assert.equal((await withImport(DB, IDS, HOSTS, await report(DB, IDS, 7, IST, NOW), 7, IST)).imported, "2026-12-26");
-  const day = await report(DB, IDS, 1, IST, NOW); assert.equal(await withImport(DB, IDS, HOSTS, day, 1, IST), day, "hours have no imported part");
+  db.prepare("INSERT INTO settings (key, value) VALUES ('history:site_g', '{\"from\":\"2026-12-20\",\"to\":\"2026-12-27\"}')").run(); assert.equal((await withImport(DB, IDS, await daysReport(DB, IDS, HOSTS, 7, IST, NOW), 7, IST)).imported, "2026-12-26");
+  const day = await report(DB, IDS, 1, IST, NOW); assert.equal(await withImport(DB, IDS, day, 1, IST), day, "hours have no imported part");
   const y = await yearReport(DB, IDS, HOSTS, IST, NOW); assert.deepEqual([y.totals.visits, y.totals.own, y.totals.bounces], [31, 1, 1]); assert.equal(y.series[11]!.visits, 31);
 });
 test("the period before is as long as this one, though today isn't over", async () => {
   const { db, DB } = d1(); add(db, {}); db.exec("INSERT INTO settings VALUES ('history:site_a', '{\"from\":\"2026-12-01\",\"to\":\"2026-12-26\"}')");
   for (let d = 1; d <= 26; d++) db.exec(`INSERT INTO daily (site_id, dim, day, name, kind, visits, views, bounces, seconds, timed) VALUES ('site_a', 'total', '2026-12-${String(d).padStart(2, "0")}', '', 'ga', 100, 200, 0, 0, 0)`);
   // 17:30 in India: 73% of the day.
-  assert.equal((await withImport(DB, IDS, HOSTS, await report(DB, IDS, 7, IST, NOW), 7, IST)).previous.visits, 673);
+  assert.equal((await withImport(DB, IDS, await daysReport(DB, IDS, HOSTS, 7, IST, NOW), 7, IST)).previous.visits, 673);
 });
 test("days Kliqbaits counted stay its own after their raw visits are gone", async () => {
   const { db, DB } = d1(); add(db, {}); db.exec("INSERT INTO daily (site_id, dim, day, name, kind, visits, views, bounces, seconds, timed) VALUES ('site_a', 'total', '2026-12-26', '', '', 7, 9, 1, 0, 0)");
@@ -57,7 +58,7 @@ test("older months keep one list each, days keep their totals, and last year com
   const { db, DB } = d1(), env = { DB }; add(db, {});
   await google(a => { assert.deepEqual(a.dimensionFilter.filter!.inListFilter.values, ["a.example", "www.a.example"]); return ({ date: [row(["20251201"], 40, 90), row(["20251226"], 60, 100)], pagePath: [row(["/old/"], 70, 120)] } as Record<string, unknown[]>)[dims(a)] ?? []; }, () => importMonth(env, "t", "site_a", SITE, "properties/1", "2025-12", IST, NOW));
   assert.deepEqual(db.prepare("SELECT day, dim, name, views FROM daily ORDER BY day, dim").all().map(r => ({ ...r })), [{ day: "2025-12-01", dim: "page", name: "/old/", views: 120 }, { day: "2025-12-01", dim: "total", name: "", views: 90 }, { day: "2025-12-26", dim: "total", name: "", views: 100 }]);
-  const y = await yearReport(DB, IDS, HOSTS, IST, NOW); assert.equal(y.previous.visits, 100); assert.equal(y.previous.own, 0); assert.equal((await withImport(DB, IDS, HOSTS, y, 365, IST)).previous.visits, 0, "a year Google only partly covers isn't compared");
+  const y = await yearReport(DB, IDS, HOSTS, IST, NOW); assert.equal(y.previous.visits, 100); assert.equal(y.previous.own, 0); assert.equal((await withImport(DB, IDS, y, 365, IST)).previous.visits, 0, "a year Google only partly covers isn't compared");
 });
 test("a story's first hour is read on the property's clock", () => {
   assert.equal(hourAt("2026120114", "Asia/Kolkata"), Date.UTC(2026, 11, 1, 8, 30)); assert.equal(hourAt("2026070109", "America/New_York"), Date.UTC(2026, 6, 1, 13)); assert.equal(hourAt("2026120109", "America/New_York"), Date.UTC(2026, 11, 1, 14)); assert.equal(hourAt("2026120100", "UTC"), Date.UTC(2026, 11, 1));

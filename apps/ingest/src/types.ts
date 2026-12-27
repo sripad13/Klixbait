@@ -25,7 +25,7 @@ export type Share = { id: string; name: string; created: number };
 export type Shared = { site: string; name: string; report: Report };
 type Seen = { n: number; /** percent of readers who got to each percent of the page, 0 to 100 */ reach: number[]; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; seconds: number | null };
 /** In `before` and `after`, a null name means the visit began or ended here. */
-export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
+export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; /** before and after come from this many of the latest views, on a busy site */ latest?: number; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
 export type Note = { id: string; day: string; text: string };
 /** Visits that look automated and are left out of every other number. `kinds`: auto, network, still. */
 export type Bots = { visits: number; people: number; kinds: Count[]; networks: Count[]; pages: Count[]; countries: Count[]; sources: Count[] };

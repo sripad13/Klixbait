@@ -1,56 +1,27 @@
 import type { Env, Site } from "./index.ts";
 import { originOf, rootOf } from "./index.ts";
-import { HUMAN, markOwn, PAGE, report, SITES } from "./report.ts";
-import type { Alert, Games, Goal, GoalResult, Insights, PageDetail, Report, Shared } from "./types.ts";
+import { addDays, dayOf, dayStart } from "./day.ts";
+import { daysReport } from "./history.ts";
+import { onePageTotals } from "./reading.ts";
+import { HUMAN, markOwn, PAGE, SITES } from "./report.ts";
+import type { Alert, Goal, GoalResult, PageDetail, Report, Shared } from "./types.ts";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const VIEWS = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN}`;
-const LEFT = `FROM leaves WHERE ${SITES} AND at >= ?2 AND at <= ?3`;
 type Row = Record<string, unknown>;
 const runner = (db: D1Database, sites: string[], from: number, to: number) => (sql: string, ...more: unknown[]) => db.prepare(sql).bind(JSON.stringify(sites), from, to, ...more);
-
-/** How pages are read: depth, time and speed per page, the same per author and section, and links that lead nowhere. */
-export async function insights(db: D1Database, sites: string[], from: number, to: number, offset = 0): Promise<Insights> {
-  const run = runner(db, sites, from, to);
-  const group = (key: string) => `WITH p AS (SELECT site_id, path, max(json_extract(properties, '$.${key}')) AS name, count(*) AS n, count(DISTINCT session_id) AS visits ${VIEWS} AND event_type = 'pageview' GROUP BY 1, 2 HAVING name IS NOT NULL),
-    l AS (SELECT site_id, path, count(*) AS c, sum(scroll) AS scroll, sum(scroll >= 75) AS most, sum(seconds) AS seconds ${LEFT} GROUP BY 1, 2)
-    SELECT p.name, count(*) AS pages, sum(n) AS n, sum(p.visits) AS visits, 1.0 * sum(l.scroll) / sum(c) AS scroll, 1.0 * sum(most) / sum(c) AS most, 1.0 * sum(l.seconds) / sum(c) AS seconds FROM p LEFT JOIN l USING (site_id, path) GROUP BY p.name ORDER BY n DESC LIMIT 50`;
-  const res = await db.batch<Row>([
-    run(`WITH l AS (SELECT ${PAGE} AS name, scroll, seconds, lcp, row_number() OVER (PARTITION BY site_id, path ORDER BY lcp IS NULL, lcp) AS i, count(lcp) OVER (PARTITION BY site_id, path) AS timed ${LEFT})
-      SELECT name, count(*) AS n, avg(scroll) AS scroll, avg(scroll >= 75) AS most, avg(seconds) AS seconds, max(timed) AS timed, max(CASE WHEN i = (timed * 3 + 3) / 4 THEN lcp END) AS lcp FROM l GROUP BY name ORDER BY n DESC LIMIT 1000`),
-    run(`WITH l AS (SELECT lcp, row_number() OVER (ORDER BY lcp) AS i, count(*) OVER () AS timed ${LEFT} AND lcp IS NOT NULL) SELECT max(timed) AS timed, max(CASE WHEN i = (timed * 3 + 3) / 4 THEN lcp END) AS lcp FROM l`),
-    run(group("author")), run(group("section")),
-    // Age when read, not today: a story read on its first day stays "first day". ?4 turns the time of reading into the owner's date.
-    run(`WITH a AS (SELECT site_id, path, max(json_extract(properties, '$.published')) AS born ${VIEWS} AND event_type = 'pageview' GROUP BY 1, 2 HAVING born IS NOT NULL),
-      p AS (SELECT e.site_id, e.path, e.session_id, julianday(date((e.received_at + ?4) / 1000, 'unixepoch')) - julianday(born) AS age FROM (SELECT site_id, path, session_id, received_at ${VIEWS} AND event_type = 'pageview') e JOIN a USING (site_id, path)),
-      l AS (SELECT l.scroll, l.seconds, julianday(date((l.at + ?4) / 1000, 'unixepoch')) - julianday(born) AS age FROM (SELECT site_id, path, scroll, seconds, at ${LEFT}) l JOIN a USING (site_id, path)),
-      g(i, name, low, high) AS (VALUES (0, 'First day', -9, 1), (1, 'First week', 1, 7), (2, 'First month', 7, 30), (3, 'First year', 30, 365), (4, 'Older', 365, 99999))
-      SELECT name, (SELECT count(*) FROM (SELECT DISTINCT site_id, path FROM p WHERE age >= low AND age < high)) AS pages, (SELECT count(*) FROM p WHERE age >= low AND age < high) AS n, (SELECT count(DISTINCT session_id) FROM p WHERE age >= low AND age < high) AS visits,
-      (SELECT avg(scroll) FROM l WHERE age >= low AND age < high) AS scroll, (SELECT avg(scroll >= 75) FROM l WHERE age >= low AND age < high) AS most, (SELECT avg(seconds) FROM l WHERE age >= low AND age < high) AS seconds FROM g ORDER BY i`, offset * 60_000),
-    run(`SELECT * FROM (SELECT ${PAGE} AS name, coalesce(sum(json_array_length(rage)), 0) AS rage, coalesce(sum(json_array_length(dead)), 0) AS dead, count(*) AS views ${LEFT} GROUP BY 1) WHERE rage + dead > 0 ORDER BY rage + dead DESC, name LIMIT 100`),
-    run(`SELECT ${PAGE} AS name, count(*) AS n, max(received_at) AS at, max(replace(referrer, 'https://', '')) AS source ${VIEWS} AND event_type = 'pageview' AND json_extract(properties, '$.missing') = 1 GROUP BY 1 ORDER BY n DESC, name LIMIT 100`),
-  ]);
-  return { pages: res[0]!.results, speed: res[1]!.results[0]!, authors: res[2]!.results, sections: res[3]!.results, ages: res[4]!.results.filter(a => a.n), stuck: res[5]!.results, missing: res[6]!.results } as unknown as Insights;
-}
-
-/** A game is the page its events come from. A replay is a second start of the same game in one visit. */
-export async function games(db: D1Database, sites: string[], from: number, to: number): Promise<Games> {
-  const { results } = await runner(db, sites, from, to)(`WITH g AS (SELECT site_id, path, session_id, origin, sum(event_name = 'game_start') AS starts, sum(event_name = 'game_end') AS ends, sum(event_name = 'game_share') AS shares, sum(event_type = 'pageview') AS views ${VIEWS} GROUP BY 1, 2, 3)
-    SELECT ${PAGE} AS name, count(*) AS visits, sum(starts > 0) AS players, sum(starts) AS starts, sum(ends) AS ends, sum(shares) AS shares, sum(max(starts - 1, 0)) AS replays, sum(starts > 1) AS repeaters FROM g GROUP BY 1 HAVING sum(starts) + sum(ends) + sum(shares) > 0 ORDER BY starts DESC, name LIMIT 100`).all();
-  return results as unknown as Games;
-}
 
 const goalMatch = "((g.kind = 'event' AND e.event_type = 'custom' AND e.event_name = g.target) OR (g.kind = 'page' AND e.event_type = 'pageview' AND CASE WHEN substr(g.target, -1) = '*' THEN substr(e.page, 1, length(g.target) - 1) = substr(g.target, 1, length(g.target) - 1) ELSE e.page = g.target END))";
 /** Visits that reached each goal, and the source each of those visits came from. */
 export async function goals(db: D1Database, sites: string[], from: number, to: number): Promise<GoalResult[]> {
-  const run = runner(db, sites, from, to);
-  const base = `WITH e AS (SELECT session_id, event_type, event_name, ${PAGE} AS page ${VIEWS}), v AS (SELECT session_id, min(client_ts), coalesce(source, 'Direct') AS source, coalesce(source_kind, 'direct') AS source_kind ${VIEWS} GROUP BY session_id) `;
-  const [list, hits, all] = await db.batch<Row>([
-    db.prepare("SELECT id, name, kind, target FROM goals WHERE site_id = ?1 ORDER BY name").bind(sites[0]),
+  const { results: list } = await db.prepare("SELECT id, name, kind, target FROM goals WHERE site_id = ?1 ORDER BY name").bind(sites[0]).all<Row>(); if (!list.length) return [];
+  // A goal can be new, so its past isn't summed up: this reads the visits themselves, once.
+  const run = runner(db, sites, from, to), base = `WITH e AS MATERIALIZED (SELECT session_id, event_type, event_name, ${PAGE} AS page, client_ts, source, source_kind ${VIEWS}), v AS (SELECT session_id, min(client_ts), coalesce(source, 'Direct') AS source, coalesce(source_kind, 'direct') AS source_kind FROM e GROUP BY session_id) `;
+  const [hits, all] = await db.batch<Row>([
     run(`${base}SELECT g.id, v.source AS name, v.source_kind AS kind, count(DISTINCT v.session_id) AS n FROM goals g JOIN e ON ${goalMatch} JOIN v USING (session_id) WHERE g.site_id = json_extract(?1, '$[0]') GROUP BY 1, 2, 3 ORDER BY n DESC`),
     run(`${base}SELECT source AS name, source_kind AS kind, count(*) AS n FROM v GROUP BY 1, 2`),
   ]);
   const visits = new Map(all!.results.map(r => [`${r.kind} ${r.name}`, r.n as number])), total = [...visits.values()].reduce((a, n) => a + n, 0);
-  return (list!.results as unknown as Goal[]).map(g => {
+  return (list as unknown as Goal[]).map(g => {
     const sources = hits!.results.filter(h => h.id === g.id).map(h => ({ name: h.name as string, kind: h.kind as string, n: h.n as number, visits: visits.get(`${h.kind} ${h.name}`) ?? 0 }));
     return { ...g, visits: total, reached: sources.reduce((a, s) => a + s.n, 0), sources };
   });
@@ -82,24 +53,26 @@ export async function sharedReport(db: D1Database, key: string, partsOf: (id: st
   return { site: share.site_id, name: share.name, report: { ...r, pages: open(r.pages), entries: open(r.entries), exits: open(r.exits), events: [], campaigns: [] } satisfies Report };
 }
 
-const MAX_TAPS = 6000;
+const MAX_TAPS = 6000, MAX_STEPS = 5000;
 /** One page: how far people read, where they tapped, and what they opened before and after. */
-export async function onePage(db: D1Database, all: Record<string, Site>, sites: string[], name: string, from: number, to: number): Promise<PageDetail | undefined> {
+export async function onePage(db: D1Database, all: Record<string, Site>, sites: string[], name: string, from: number, to: number, offset = 0): Promise<PageDetail | undefined> {
   const cut = name.indexOf("/"), host = name.slice(0, cut), path = name.slice(cut); if (cut < 0 || name.length > 1200) return undefined;
   const site = host ? sites.slice(1).find(s => new URL(originOf(all[s]!)).host === host) : sites[0]; if (!site) return undefined;
   const at = (sql: string) => db.prepare(sql).bind(site, from, to, path);
-  const mine = "FROM leaves WHERE site_id = ?1 AND path = ?4 AND at >= ?2 AND at <= ?3";
-  const steps = `WITH s AS (SELECT path, session_id, lag(path) OVER w AS before, lead(path) OVER w AS after FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview' WINDOW w AS (PARTITION BY session_id ORDER BY client_ts, event_id)) `;
+  // The plus keeps D1 on the way by page: by time it would go through every page.
+  const mine = "FROM leaves WHERE site_id = ?1 AND path = ?4 AND +at >= ?2 AND +at <= ?3";
+  const steps = (way: string) => `SELECT * FROM (SELECT '${way}' AS what, ${way} AS name, count(*) AS n FROM s WHERE path = ?4 AND ${way} IS NOT ?4 GROUP BY 2 ORDER BY n DESC, name LIMIT 12)`;
+  const seen = await onePageTotals(db, site, path, from, to, offset); if (!seen.views) return undefined;
+  // What people opened before and after comes from the latest page views, which says as much as all of them.
   const res = await db.batch<Row>([
-    at(`SELECT count(*) AS views, count(DISTINCT session_id) AS visits, max(page_title) AS title FROM events WHERE site_id = ?1 AND path = ?4 AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview'`),
+    at(`WITH s AS MATERIALIZED (SELECT path, lag(path) OVER w AS before, lead(path) OVER w AS after FROM (SELECT path, session_id, client_ts, event_id FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview' ORDER BY received_at DESC LIMIT ${MAX_STEPS}) WINDOW w AS (PARTITION BY session_id ORDER BY client_ts, event_id))
+      SELECT 'all' AS what, NULL AS name, count(*) AS n FROM s UNION ALL ${steps("before")} UNION ALL ${steps("after")}`),
     at(`SELECT device, scroll, count(*) AS n, sum(seconds) AS seconds ${mine} GROUP BY 1, 2`),
     at(`SELECT device, taps, rage, dead ${mine} AND (taps IS NOT NULL OR rage IS NOT NULL OR dead IS NOT NULL) ORDER BY at DESC LIMIT 2000`),
-    at(`${steps}SELECT before AS name, count(*) AS n FROM s WHERE path = ?4 AND before IS NOT ?4 GROUP BY 1 ORDER BY n DESC, name LIMIT 12`),
-    at(`${steps}SELECT after AS name, count(*) AS n FROM s WHERE path = ?4 AND after IS NOT ?4 GROUP BY 1 ORDER BY n DESC, name LIMIT 12`),
     at(`SELECT next AS name, count(*) AS n ${mine} AND next IS NOT NULL GROUP BY 1 ORDER BY n DESC LIMIT 12`),
   ]);
   const rows = <T,>(i: number) => res[i]!.results as T[];
-  const seen = rows<{ views: number; visits: number; title: string | null }>(0)[0]!; if (!seen.views) return undefined;
+  const around = rows<{ what: string; name: string | null; n: number }>(0);
   const full = (n: string | null) => n === null ? null : host + n;
   // Tablets show the wide layout, so they are counted with laptops.
   const device = (small: boolean) => {
@@ -110,8 +83,8 @@ export async function onePage(db: D1Database, all: Record<string, Site>, sites: 
     const all = (key: "taps" | "rage" | "dead") => { const out: [number, number][] = []; for (const r of tapped) { if (out.length >= MAX_TAPS) break; if (r[key]) out.push(...JSON.parse(r[key]) as [number, number][]); } return out.slice(0, MAX_TAPS); };
     return { n, reach, taps: all("taps"), rage: all("rage"), dead: all("dead"), seconds: n ? depth.reduce((a, r) => a + r.seconds, 0) / n : null };
   };
-  const steps2 = (i: number) => rows<{ name: string | null; n: number }>(i).map(r => ({ name: full(r.name), n: r.n }));
-  return { name, url: originOf(all[site]!) + path, title: seen.title, views: seen.views, visits: seen.visits, phone: device(true), wide: device(false), before: steps2(3), after: steps2(4), out: rows<{ name: string; n: number }>(5) };
+  const side = (what: string) => around.filter(r => r.what === what).map(r => ({ name: full(r.name), n: r.n }));
+  return { name, url: originOf(all[site]!) + path, title: seen.title, views: seen.views, visits: seen.visits, ...(around.find(r => r.what === "all")!.n >= MAX_STEPS && { latest: MAX_STEPS }), phone: device(true), wide: device(false), before: side("before"), after: side("after"), out: rows<{ name: string; n: number }>(3) };
 }
 
 export const alerts = async (db: D1Database, sites: string[]): Promise<Alert[]> =>
@@ -119,23 +92,28 @@ export const alerts = async (db: D1Database, sites: string[]): Promise<Alert[]> 
 
 const n = new Intl.NumberFormat("en"), views = (x: number) => `${n.format(x)} ${x === 1 ? "view" : "views"}`;
 /** Hourly. Compares the last hours with the same hours on the days before, and stores (then sends) what stands out. */
-export async function check(env: Pick<Env, "DB" | "ALERT_URL"> & Partial<Pick<Env, "SITES">>, sites: string[], now: number): Promise<Alert[]> {
-  const { DB: db } = env, run = runner(db, sites, now - 8 * DAY, now), found: Omit<Alert, "at">[] = [], day = new Date(now).toISOString().slice(0, 10);
-  const [quiet, busy] = await db.batch<Row>([
-    // Views in the last 6 hours, and the usual number for these 6 hours over the 7 days before.
-    run(`SELECT site_id, replace(max(origin), 'https://', '') AS host, sum(received_at > ?3 - ${6 * HOUR}) AS now, sum(received_at <= ?3 - ${DAY} AND (?3 - received_at) % ${DAY} < ${6 * HOUR}) / 7.0 AS usual ${VIEWS} AND event_type = 'pageview' GROUP BY 1`),
-    run(`SELECT ${PAGE} AS name, sum(received_at > ?3 - ${HOUR}) AS now, sum(received_at <= ?3 - ${HOUR}) / 191.0 AS usual ${VIEWS} AND event_type = 'pageview' GROUP BY 1 HAVING now >= 30 AND now > 4 * usual ORDER BY now DESC LIMIT 3`),
+export async function check(env: Pick<Env, "DB" | "ALERT_URL" | "SITES">, sites: string[], now: number, offset = 0): Promise<Alert[]> {
+  const { DB: db } = env, ids = JSON.stringify(sites), found: Omit<Alert, "at">[] = [], day = new Date(now).toISOString().slice(0, 10), hosts = Object.fromEntries(sites.map(s => [s, new URL(originOf(env.SITES[s]!)).host]));
+  // The last six full hours, by the clock the daily totals use.
+  const today = dayOf(now, offset), hour = Math.floor((now - dayStart(today, offset)) / HOUR), end = dayStart(today, offset) + hour * HOUR;
+  const [recent, before, busy] = await db.batch<Row>([
+    db.prepare(`SELECT site_id, count(*) AS n FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at < ?3 AND ${HUMAN} AND event_type = 'pageview' GROUP BY 1`).bind(ids, end - 6 * HOUR, end),
+    // The usual number for these hours over the seven days before. Hours before midnight belong to the day before.
+    db.prepare(`SELECT site_id, sum(views) / 7.0 AS n FROM daily WHERE ${SITES} AND dim = 'hour' AND ((day >= ?2 AND day < ?4 AND name + 0 >= ?5 AND name + 0 < ?6) OR (day >= ?3 AND day < ?7 AND name + 0 >= ?5 + 24)) GROUP BY 1`).bind(ids, addDays(today, -7), addDays(today, -8), today, hour - 6, hour, addDays(today, -1)),
+    db.prepare(`SELECT site_id, path, ${PAGE} AS name, count(*) AS now FROM events WHERE ${SITES} AND received_at > ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview' GROUP BY 1, 2 HAVING count(*) >= 30 ORDER BY now DESC LIMIT 20`).bind(ids, now - HOUR, now),
   ]);
-  for (const r of quiet!.results as { site_id: string; host: string; now: number; usual: number }[]) {
+  const last = new Map(recent!.results.map(r => [r.site_id, r.n as number])), hot = busy!.results as { site_id: string; path: string; name: string; now: number }[];
+  const usual = hot.length ? new Map((await db.prepare(`SELECT site_id, name, sum(views) / 168.0 AS n FROM daily WHERE ${SITES} AND dim = 'page' AND day >= ?2 AND day < ?3 AND name IN (SELECT value FROM json_each(?4)) GROUP BY 1, 2`).bind(ids, addDays(today, -7), today, JSON.stringify(hot.map(h => h.path))).all<{ site_id: string; name: string; n: number }>()).results.map(r => [r.site_id + r.name, r.n])) : undefined;
+  for (const r of (before!.results as { site_id: string; n: number }[]).map(b => ({ site_id: b.site_id, host: hosts[b.site_id]!, usual: b.n, now: last.get(b.site_id) ?? 0 }))) {
     if (r.usual >= 10 && r.now === 0) found.push({ id: `silent ${r.site_id} ${day}`, kind: "silent", title: `No visits from ${r.host} for 6 hours`, detail: `There are usually about ${n.format(Math.round(r.usual))} views at this time. Check that the site is up and still has the Kliqbaits line.` });
     else if (r.usual >= 40 && r.now < r.usual * 0.35) found.push({ id: `drop ${r.site_id} ${day}`, kind: "drop", title: `${r.host} is much quieter than usual`, detail: `${views(r.now)} in 6 hours, against about ${n.format(Math.round(r.usual))} normally.` });
   }
-  for (const r of busy!.results as { name: string; now: number; usual: number }[])
+  for (const r of hot.filter(h => h.now > 4 * (usual?.get(h.site_id + h.path) ?? 0)).slice(0, 3))
     found.push({ id: `rise ${day} ${r.name}`.slice(0, 400), kind: "rise", title: "A page is taking off", detail: `${r.name} had ${views(r.now)} in the last hour.` });
   const time = new Date(now);
   if (time.getUTCDay() === 1 && time.getUTCHours() === 3) {
-    const r = await report(db, sites, 7, 0, now - 4 * HOUR), t = r.totals, was = r.previous.visits, p = was ? Math.round((t.visits - was) / was * 100) : undefined;
-    if (t.visits) found.push({ id: `week ${day}`, kind: "week", title: "Your week", detail: `${n.format(t.visits)} visits${p === undefined ? "" : p === 0 ? ", the same as the week before" : `, ${Math.abs(p)}% ${p > 0 ? "more" : "fewer"} than the week before`}. Most read: ${r.pages[0]?.name}. Biggest source: ${(env.SITES ? markOwn(r.sources, rootOf(env.SITES, sites[0]!)) : r.sources).find(s => s.kind !== "own")?.name ?? "Direct"}.` });
+    const r = await daysReport(db, sites, hosts, 7, offset, dayStart(today, offset) - 1), t = r.totals, was = r.previous.visits, p = was ? Math.round((t.visits - was) / was * 100) : undefined;
+    if (t.visits) found.push({ id: `week ${day}`, kind: "week", title: "Your week", detail: `${n.format(t.visits)} visits${p === undefined ? "" : p === 0 ? ", the same as the week before" : `, ${Math.abs(p)}% ${p > 0 ? "more" : "fewer"} than the week before`}. Most read: ${r.pages[0]?.name}. Biggest source: ${markOwn(r.sources, rootOf(env.SITES, sites[0]!)).find(s => s.kind !== "own")?.name ?? "Direct"}.` });
   }
   const fresh: Alert[] = [];
   for (const a of found) {

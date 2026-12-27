@@ -1,6 +1,8 @@
 import type { Env } from "./index.ts";
 import { fits } from "./index.ts";
-import { PAGE, SITES } from "./report.ts";
+import { dayOf, dayStart } from "./day.ts";
+import { liveFrom } from "./reading.ts";
+import { HUMAN, SITES } from "./report.ts";
 import type { Bots, Count } from "./types.ts";
 
 // Server companies: people rarely browse from there, programs do. Consumer relays (Cloudflare, Akamai, Fastly) are left out on purpose.
@@ -31,18 +33,23 @@ export function validAlive(value: unknown, origin: string, sites: Env["SITES"]):
 export async function clear(db: D1Database, a: Alive): Promise<void> {
   await db.prepare(`UPDATE events SET bot = NULL WHERE site_id = ?1 AND event_id IN (SELECT value FROM json_each(?2)) AND (bot IN ('quiet', 'still')${a.input ? " OR bot LIKE 'network %'" : ""})`).bind(a.site, JSON.stringify(a.ids)).run();
 }
-/** Hourly: half an hour without a sign of life settles it. */
+/** Hourly: half an hour without a sign of life settles it. Once a day it looks further back, in case the timer missed some hours. */
 export async function settle(db: D1Database, sites: string[], now: number): Promise<void> {
-  for (const site of sites) await db.prepare("UPDATE events SET bot = 'still' WHERE site_id = ?1 AND received_at > ?2 AND received_at < ?3 AND bot = 'quiet'").bind(site, now - 3 * 86_400_000, now - 30 * 60_000).run();
+  const back = new Date(now).getUTCHours() === 3 ? 72 : 4;
+  for (const site of sites) await db.prepare("UPDATE events SET bot = 'still' WHERE site_id = ?1 AND received_at > ?2 AND received_at < ?3 AND bot = 'quiet'").bind(site, now - back * 3_600_000, now - 30 * 60_000).run();
 }
 
-export async function bots(db: D1Database, sites: string[], from: number, to: number): Promise<Bots> {
-  const where = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3`, sus = `${where} AND bot IS NOT NULL AND bot <> 'quiet'`;
-  const list = (name: string, more = "") => `SELECT ${name} AS name, count(DISTINCT session_id) AS n ${sus} AND ${name} IS NOT NULL ${more} GROUP BY 1 ORDER BY n DESC, name LIMIT 20`;
-  const res = await db.batch<Record<string, unknown>>([
-    `SELECT count(DISTINCT session_id) AS n ${sus}`, `SELECT count(DISTINCT session_id) AS n ${where} AND (bot IS NULL OR bot = 'quiet')`,
-    list("CASE WHEN bot LIKE 'network %' THEN 'network' ELSE bot END"), list("substr(bot, 9)", "AND bot LIKE 'network %'"), list(PAGE, "AND event_type = 'pageview'"), list("country"), list("coalesce(source, 'Direct')"),
-  ].map(sql => db.prepare(sql).bind(JSON.stringify(sites), from, to)));
-  const n = (i: number) => res[i]!.results[0]!.n as number, rows = (i: number) => res[i]!.results as unknown as Count[];
-  return { visits: n(0), people: n(1), kinds: rows(2), networks: rows(3), pages: rows(4), countries: rows(5), sources: rows(6) };
+const SUS = "WITH b AS MATERIALIZED (SELECT session_id, bot, path, event_type, country, source FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at < ?3 AND bot IS NOT NULL AND bot <> 'quiet') ";
+const list = (kind: string, name: string, more = "") => `SELECT * FROM (SELECT 'bot' AS dim, ${name} AS name, '${kind}' AS kind, count(DISTINCT session_id) AS visits, 0 AS views, 0 AS bounces, 0 AS seconds, 0 AS timed FROM b WHERE ${name} IS NOT NULL ${more} GROUP BY 2 ORDER BY visits DESC, name LIMIT 50)`;
+/** One day's suspected bots, in the shape of the daily totals. */
+export const BOT_LISTS = [
+  SUS + [list("all", "''"), list("kinds", "CASE WHEN bot LIKE 'network %' THEN 'network' ELSE bot END"), list("networks", "substr(bot, 9)", "AND bot LIKE 'network %'")].join(" UNION ALL "),
+  SUS + [list("pages", "path", "AND event_type = 'pageview'"), list("countries", "country"), list("sources", "coalesce(source, 'Direct')")].join(" UNION ALL "),
+];
+export async function bots(db: D1Database, sites: string[], hosts: Record<string, string>, from: number, to: number, offset = 0): Promise<Bots> {
+  const rows = [...(await db.prepare(`SELECT site_id, dim, name, kind, sum(visits) AS visits FROM daily WHERE ${SITES} AND dim IN ('bot', 'total') AND day >= ?2 AND kind <> 'ga' GROUP BY 1, 2, 3, 4`).bind(JSON.stringify(sites), from === dayStart(dayOf(from, offset), offset) ? dayOf(from, offset) : "9999").all<{ site_id: string; dim: string; name: string; kind: string; visits: number }>()).results];
+  for (const [site, at] of await liveFrom(db, sites, from, offset)) for (const { results } of await db.batch<{ dim: string; name: string; kind: string; visits: number }>([...BOT_LISTS.map(sql => db.prepare(sql).bind(site, at, to + 1)),
+    db.prepare(`SELECT 'total' AS dim, '' AS name, '' AS kind, count(DISTINCT session_id) AS visits FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at < ?3 AND ${HUMAN}`).bind(site, at, to + 1)])) rows.push(...results.map(r => ({ ...r, site_id: site })));
+  const pick = (kind: string): Count[] => { const m = new Map<string, number>(); for (const r of rows) if (r.dim === "bot" && r.kind === kind) { const name = kind === "pages" && r.site_id !== sites[0] ? hosts[r.site_id] + r.name : r.name; m.set(name, (m.get(name) ?? 0) + r.visits); } return [...m].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1)).slice(0, 20); };
+  return { visits: pick("all")[0]?.n ?? 0, people: rows.filter(r => r.dim === "total").reduce((a, r) => a + r.visits, 0), kinds: pick("kinds"), networks: pick("networks"), pages: pick("pages"), countries: pick("countries"), sources: pick("sources") };
 }
