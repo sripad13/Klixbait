@@ -25,7 +25,7 @@ add_action( 'wp_head', function () {
 		return;
 	}
 	printf(
-		'<script defer data-cfasync="false" src="https://kliqbaits.falsewinger.com/k.js" data-site="%s"></script>' . "\n",
+		'<script nowprocket defer data-cfasync="false" src="https://kliqbaits.falsewinger.com/k.js" data-site="%s"></script>' . "\n",
 		esc_attr( kliqbaits_site() )
 	);
 }, 20 );
