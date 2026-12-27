@@ -26,6 +26,10 @@ const wrap = (lng: number) => ((lng + 540) % 360 + 360) % 360 - 180;
 type View = { lng: number; lat: number; zoom: number };
 type Cluster = { key: string; lng: number; lat: number; visitors: Visitor[] };
 export type GlobeHandle = { flyTo(to: Partial<View>): void; zoomBy(f: number): void; reset(): void };
+const INK = {
+  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", border: "#b9c4f3", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34", text: "#3d4675", around: "rgba(246,247,255,.85)" },
+  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", border: "#2a3266", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3", text: "#dfe3ff", around: "rgba(42,50,102,.8)" },
+};
 const HOME: View = { lng: 20, lat: 22, zoom: 1 }, HOME_FLAT: View = { lng: 10, lat: 8, zoom: 1 };
 
 /** Point where the sun is overhead, accurate to about a degree. */
@@ -51,7 +55,7 @@ function cluster(visitors: Visitor[], radius: number): Cluster[] {
 }
 
 type Props = {
-  visitors: Visitor[]; selected?: string; flat: boolean; daylight: boolean; spin: boolean; now: number;
+  visitors: Visitor[]; selected?: string; flat: boolean; daylight: boolean; dark: boolean; spin: boolean; now: number;
   lift: number; // px to move the map centre up, so an open card does not cover the chosen pin
   onSelect(v: Visitor): void; onPlace(city: string): void; onZoom(z: number): void; onTouch(): void;
 };
@@ -65,7 +69,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
   const [grouping, setGrouping] = useState(0.17); // radians
   latest.current = props;
 
-  const baseScale = () => { const { w, h } = size.current; return latest.current.flat ? Math.max(w / 5.6, h / 3.4) : Math.min(w, h) * 0.46; };
+  const baseScale = () => { const { w, h } = size.current; return latest.current.flat ? Math.max(w / 5.6, h / 3.4) : Math.min(w, h) * 0.425; };
   const setZoom = (z: number) => {
     const next = clamp(z, MIN_ZOOM, MAX_ZOOM); view.current.zoom = next; dirty.current = true;
     latest.current.onZoom(next);
@@ -82,7 +86,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
 
   const clusters = useMemo(() => cluster(props.visitors, grouping), [props.visitors, grouping]);
   groups.current = clusters;
-  useEffect(() => { dirty.current = true; }, [clusters, props.selected, props.daylight, props.now]);
+  useEffect(() => { dirty.current = true; }, [clusters, props.selected, props.daylight, props.dark, props.now]);
   useEffect(() => { setZoom(view.current.zoom); if (props.flat && view.current.zoom < 1.3) view.current = { ...HOME_FLAT }; }, [props.flat]);
 
   useEffect(() => {
@@ -94,7 +98,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
     const ro = new ResizeObserver(resize); ro.observe(el); resize();
 
     const draw = () => {
-      const { w, h } = size.current, { lng, lat, zoom } = view.current, { flat, daylight, selected } = latest.current;
+      const { w, h } = size.current, { lng, lat, zoom } = view.current, { flat, daylight, dark, selected } = latest.current, ink = INK[dark ? "dark" : "light"];
       if (!w || !h) return;
       const scale = baseScale() * zoom;
       const proj: GeoProjection = flat ? geoNaturalEarth1() : geoOrthographic().clipAngle(90);
@@ -106,25 +110,25 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       const sphere = () => { ctx.beginPath(); if (flat) path({ type: "Sphere" }); else ctx.arc(cx, cy, scale, 0, 2 * Math.PI); };
       if (!flat) { // soft halo
         const g = ctx.createRadialGradient(cx, cy, scale * 0.97, cx, cy, scale * 1.16);
-        g.addColorStop(0, "rgba(112,130,240,.34)"); g.addColorStop(1, "rgba(112,130,240,0)");
+        g.addColorStop(0, `rgba(${ink.halo})`); g.addColorStop(1, "rgba(100,118,238,0)");
         ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
       }
       sphere();
-      if (flat) ctx.fillStyle = "#b7c3f7";
-      else { const g = ctx.createRadialGradient(cx - scale * 0.35, cy - scale * 0.4, scale * 0.1, cx, cy, scale); g.addColorStop(0, "#c9d3fc"); g.addColorStop(0.7, "#b3c0f6"); g.addColorStop(1, "#97a7ee"); ctx.fillStyle = g; }
+      if (flat) ctx.fillStyle = ink.flat;
+      else { const g = ctx.createRadialGradient(cx - scale * 0.35, cy - scale * 0.4, scale * 0.1, cx, cy, scale); g.addColorStop(0, ink.sea[0]!); g.addColorStop(0.7, ink.sea[1]!); g.addColorStop(1, ink.sea[2]!); ctx.fillStyle = g; }
       ctx.fill();
-      ctx.beginPath(); path(GRID); ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.lineWidth = 0.7; ctx.stroke();
-      ctx.beginPath(); path(LAND); ctx.fillStyle = "#f6f7ff"; ctx.fill();
-      ctx.beginPath(); path(BORDERS); ctx.strokeStyle = "#b9c4f3"; ctx.lineWidth = 0.8; ctx.stroke();
+      ctx.beginPath(); path(GRID); ctx.strokeStyle = ink.grid; ctx.lineWidth = 0.7; ctx.stroke();
+      ctx.beginPath(); path(LAND); ctx.fillStyle = ink.land; ctx.fill();
+      ctx.beginPath(); path(BORDERS); ctx.strokeStyle = ink.border; ctx.lineWidth = 0.8; ctx.stroke();
       if (daylight) { // night side, in three steps of twilight
         const [slng, slat] = subsolar(Date.now()); const night: [number, number] = [wrap(slng + 180), -slat];
-        ctx.fillStyle = "rgba(36,40,120,.085)";
+        ctx.fillStyle = ink.night;
         for (const r of [90, 84, 78]) { ctx.beginPath(); path(geoCircle().center(night).radius(r)()); ctx.fill(); }
       }
-      if (!flat) { sphere(); ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (!flat) { sphere(); ctx.strokeStyle = ink.rim; ctx.lineWidth = 1.5; ctx.stroke(); }
       if (zoom >= 1.5) { // country names, biggest first, skipping any that would overlap
         ctx.font = "500 11px Geist, Inter, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = "#3d4675"; ctx.strokeStyle = "rgba(246,247,255,.85)"; ctx.lineWidth = 3; ctx.lineJoin = "round";
+        ctx.fillStyle = ink.text; ctx.strokeStyle = ink.around; ctx.lineWidth = 3; ctx.lineJoin = "round";
         const taken = groups.current.map(c => proj([c.lng, c.lat])).filter(q => !!q).map(q => [q[0] - 22, q[1] - 22, q[0] + 22, q[1] + 22]);
         for (const l of LABELS) {
           if (l.size * scale < 34) break;
