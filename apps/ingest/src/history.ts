@@ -18,7 +18,7 @@ const LISTS = [
   `WITH v AS (SELECT session_id, max(client_ts), path ${WHERE} AND event_type = 'pageview' GROUP BY session_id) SELECT 'exit' AS dim, path AS name, '' AS kind, count(*) AS visits, 0 AS views, 0 AS bounces, 0 AS seconds, 0 AS timed FROM v ${TOP}`,
   visits("entry", "path"), visits("source", "coalesce(source, 'Direct')", "coalesce(source_kind, 'direct')"), visits("campaign", "campaign"), visits("country", "country"), visits("device", "device"), visits("browser", "browser"), visits("reader", "reader"),
 ];
-type Row = { site_id: string; dim: string; name: string; kind: string; visits: number; views: number; bounces: number; seconds: number; timed: number };
+type Row = { own?: number; site_id: string; dim: string; name: string; kind: string; visits: number; views: number; bounces: number; seconds: number; timed: number };
 
 const MAX_DAYS = 5;
 /** Hourly: totals up each finished day that has none yet, a few per run, so gaps and a new install catch up by themselves. */
@@ -40,14 +40,16 @@ export async function rollUp(db: D1Database, sites: string[], offset: number, no
 
 const totalsOf = (rows: Omit<Row, "site_id" | "dim" | "name" | "kind">[], events = 0): Totals => {
   const sum = (k: "visits" | "views" | "bounces" | "seconds" | "timed") => rows.reduce((a, r) => a + r[k], 0), timed = sum("timed");
-  return { visits: sum("visits"), views: sum("views"), bounces: sum("bounces"), events, seconds: timed ? sum("seconds") / timed : null };
+  // Imported totals have the kind "ga".
+  const own = rows.reduce((a, r) => a + ("own" in r ? r.own! : (r as Row).kind === "ga" ? 0 : r.visits), 0);
+  return { ...(own < sum("visits") && { own }), visits: sum("visits"), views: sum("views"), bounces: sum("bounces"), events, seconds: timed ? sum("seconds") / timed : null };
 };
 const DAILY = `FROM daily WHERE ${SITES}`;
 async function totalsBetween(db: D1Database, sites: string[], from: string, to: string): Promise<Totals> {
-  const { results } = await db.prepare(`SELECT coalesce(sum(visits), 0) AS visits, coalesce(sum(views), 0) AS views, coalesce(sum(bounces), 0) AS bounces, coalesce(sum(seconds), 0) AS seconds, coalesce(sum(timed), 0) AS timed ${DAILY} AND dim = 'total' AND day >= ?2 AND day <= ?3`).bind(JSON.stringify(sites), from, to).all<Row>();
+  const { results } = await db.prepare(`SELECT coalesce(sum(CASE WHEN kind = 'ga' THEN 0 ELSE visits END), 0) AS own, coalesce(sum(visits), 0) AS visits, coalesce(sum(views), 0) AS views, coalesce(sum(bounces), 0) AS bounces, coalesce(sum(seconds), 0) AS seconds, coalesce(sum(timed), 0) AS timed ${DAILY} AND dim = 'total' AND day >= ?2 AND day <= ?3`).bind(JSON.stringify(sites), from, to).all<Row>();
   return totalsOf(results);
 }
-const yearBefore = (day: string) => `${Number(day.slice(0, 4)) - 1}${day.slice(4) === "-02-29" ? "-02-28" : day.slice(4)}`;
+export const yearBefore = (day: string) => `${Number(day.slice(0, 4)) - 1}${day.slice(4) === "-02-29" ? "-02-28" : day.slice(4)}`;
 /** The same days one year earlier, or nothing if there was no traffic then. */
 export async function lastYear(db: D1Database, sites: string[], from: number, to: number, offset: number): Promise<Totals | null> {
   const t = await totalsBetween(db, sites, yearBefore(dayOf(from, offset)), yearBefore(dayOf(to, offset))); return t.visits ? t : null;

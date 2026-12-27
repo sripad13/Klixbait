@@ -9,7 +9,7 @@ import { forgetPlaces, live, markOwn, report } from "../src/report.ts";
 const SITE = "https://a.example", PASSWORD = "correct horse battery";
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql", "0006_accounts.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql", "0006_accounts.sql", "0007_import.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     // D1 numbers its parameters (?1, ?2); node:sqlite takes the same as a plain list.
