@@ -77,7 +77,7 @@ export function sampleReport(days: number): Report {
     return { t, visits, views: Math.round(visits * (2.35 + wave)) };
   });
   const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0);
-  const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008]]);
+  const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008], ["/football/transfer-round-up", .03], ["/football/derby-preview", .02], ["games.thesportzine.com/ipl-auction/", .018], ["games.thesportzine.com/ipl-auction/room-k3v9p", .002], ["games.thesportzine.com/ipl-auction/room-m7t2d", .001], ["games.thesportzine.com/solo-run/", .012]]);
   return {
     from, to: now, step, series, sites: [],
     totals: { visits, views, events: Math.round(visits * .061), seconds: 168 },
