@@ -1,11 +1,21 @@
 /** Klixbait browser tracker — privacy-first baseline. */
 export type KlixbaitOptions = { site: string; endpoint: string; debug?: boolean };
-type EventPayload = { v: 1; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean> };
+type EventPayload = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean> };
 const SESSION_KEY = "__klixbait_session";
 const SESSION_TTL = 30 * 60 * 1000;
+// Only campaign parameters survive; every other query value may hold personal data.
+const KEPT_PARAMS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
 function createId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+/** Origin + path (+ campaign params), no hash, capped to the server's limit. */
+function cleanUrl(raw: string, keepParams: boolean): string | undefined {
+  try {
+    const u = new URL(raw); const out = new URL(u.origin + u.pathname);
+    if (keepParams) for (const key of KEPT_PARAMS) { const v = u.searchParams.get(key); if (v) out.searchParams.set(key, v.slice(0, 120)); }
+    const s = out.toString(); return s.length <= 2048 ? s : undefined;
+  } catch { return undefined; }
 }
 function getSession(): string {
   try {
@@ -43,13 +53,16 @@ export class Klixbait {
     this.trackPage(); this.watchNavigation();
   }
   track(name: string, properties?: Record<string, unknown>): void {
-    if (!name || name.length > 80) return;
-    this.enqueue({ v: 1, site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url: location.href, path: location.pathname, properties: safeProperties(properties) });
+    const url = cleanUrl(location.href, false);
+    if (!name || name.length > 80 || !url || location.pathname.length > 1024) return;
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: location.pathname, properties: safeProperties(properties) });
   }
   page(): void { this.trackPage(); }
   private trackPage(): void {
-    const url = location.href; if (url === this.lastUrl) return; this.lastUrl = url;
-    this.enqueue({ v: 1, site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer || undefined, title: document.title.slice(0, 200) });
+    const url = cleanUrl(location.href, true);
+    if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
+    this.lastUrl = url;
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200) });
   }
   private watchNavigation(): void {
     const onNavigation = () => this.trackPage();
@@ -69,13 +82,18 @@ export class Klixbait {
     if (this.flushTimer !== undefined) window.clearTimeout(this.flushTimer); this.flushTimer = undefined;
     if (!this.queue.length) return;
     const batch = this.queue.splice(0, 20); const body = JSON.stringify({ events: batch });
+    // text/plain needs no CORS preflight, so the beacon still goes out while the page unloads.
     if (useBeacon && navigator.sendBeacon) {
-      const sent = navigator.sendBeacon(this.endpoint, new Blob([body], { type: "application/json" }));
-      if (sent) return;
+      try { if (navigator.sendBeacon(this.endpoint, new Blob([body], { type: "text/plain" }))) return; } catch { /* fall back to fetch */ }
     }
     try {
-      const response = await fetch(this.endpoint, { method: "POST", body, keepalive: true, headers: { "content-type": "application/json" }, mode: "cors", credentials: "omit" });
-      if (!response.ok) throw new Error("Collection request failed: " + response.status);
+      const response = await fetch(this.endpoint, { method: "POST", body, keepalive: true, headers: { "content-type": "text/plain" }, mode: "cors", credentials: "omit" });
+      // A 4xx other than 408/429 will fail the same way again: drop the batch instead of blocking the queue.
+      if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429)) {
+        if (!response.ok && this.debug) console.warn("[Klixbait] batch rejected", response.status);
+        return;
+      }
+      throw new Error("Collection request failed: " + response.status);
     } catch (error) {
       this.queue = [...batch, ...this.queue].slice(-100);
       if (this.debug) console.warn("[Klixbait] delivery failed", error);
