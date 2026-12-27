@@ -53,7 +53,7 @@ export function GoalsView({ site, days, r, onError }: ViewProps) {
       <p className="wrong" role="alert">{wrong}</p><div className="buttons"><button className="primary">Save goal</button><button type="button" className="plain" onClick={() => { setAdding(false); setWrong(undefined); }}>Cancel</button></div></form>}</>;
 }
 /** Asks once more in place, so one stray tap removes nothing. */
-function Remove({ what, onRemove }: { what: string; onRemove(): void }) {
+export function Remove({ what, onRemove }: { what: string; onRemove(): void }) {
   const [sure, setSure] = useState(false);
   return sure ? <span className="buttons"><button className="plain danger" onClick={onRemove}>Remove {what}</button><button className="plain" onClick={() => setSure(false)}>Keep</button></span> : <button className="plain" onClick={() => setSure(true)}>Remove</button>;
 }

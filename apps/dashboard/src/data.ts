@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Alert, Bots, Games, Goal, GoalResult, Group, Insights, LiveVisitor, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word } from "../../ingest/src/types";
+import type { Alert, Bots, Games, Goal, GoalResult, Group, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word } from "../../ingest/src/types";
 import { sampleData, sampleReport, useSampleVisitors } from "./sample";
-export type { Alert, Bots, Games, Goal, GoalResult, Group, Insights, LiveVisitor, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word };
+export type { Alert, Bots, Games, Goal, GoalResult, Group, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word };
 export type Site = { id: string; name: string };
 /** `vite build --mode sample` makes a build that never calls the API. */
 export const SAMPLE = import.meta.env.MODE === "sample";
@@ -14,7 +14,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) throw new ApiError(body.error ?? "server");
   return body;
 }
-export const getSites = (): Promise<Site[]> => SAMPLE ? Promise.resolve([{ id: "sample", name: "The Sportzine" }]) : api("sites");
+export const getMe = (): Promise<Me> => SAMPLE ? Promise.resolve({ owner: true, sites: [{ id: "sample", name: "The Sportzine" }] }) : api("me");
 
 export const minutesEast = () => -new Date().getTimezoneOffset();
 /** Everything except the main report and the live map: loaded once per view, and again after a change. */

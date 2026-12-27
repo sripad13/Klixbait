@@ -2,7 +2,9 @@ import { checkPassword, clearCookie, ready, sessionCookie, signedIn } from "./au
 import { consume } from "./consume.ts";
 import { context, isBot, sourceOf, type Context, type Source } from "./context.ts";
 import { bots, clear, isLife, settle, validAlive, verdict, type Life } from "./bots.ts";
-import { finishGoogle, searchWords, startGoogle } from "./google.ts";
+import { account, addSite, enter, me, people, placesLeft, removeSite, removeUser, signIn, signUp, twin, userSites, withPeople } from "./accounts.ts";
+import { googleAddress, googlePerson, googleReady, keepSearch, searchWords } from "./google.ts";
+import { appleAddress, applePerson, appleReady, go, redeem, ticket, usedTicket, type AppleEnv } from "./oauth.ts";
 import { addDevice, pushKeys, removeDevice, wake } from "./push.ts";
 import { stories } from "./stories.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
@@ -10,10 +12,12 @@ import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./repo
 import { addNote, lastYear, notes, rollUp, yearReport } from "./history.ts";
 import type { Report } from "./types.ts";
 import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
-export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
+export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
+/** An address with and without "www." is the same website. */
+export const fits = (s: Site, origin: string) => originOf(s) === origin || originOf(s) === twin(origin);
 /** The bare address of a site, without "www.". */
 export const rootOf = (sites: Env["SITES"], id: string) => new URL(originOf(sites[id]!)).hostname.replace(/^www\./, "");
 /** The site itself first, then the ones reported inside it. */
@@ -21,7 +25,7 @@ const withParts = (sites: Env["SITES"], id: string) => [id, ...Object.keys(sites
 export type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string; bot?: string; back?: number } & Context & Source;
 export type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
-const isAllowed = (origin: string, env: Env) => Object.values(env.SITES).some(s => originOf(s) === origin);
+const isAllowed = (origin: string, env: Env) => Object.values(env.SITES).some(s => fits(s, origin));
 function corsHeaders(origin: string, env: Env): HeadersInit {
   return { "access-control-allow-origin": isAllowed(origin, env) ? origin : "null", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "86400", vary: "Origin" };
 }
@@ -29,7 +33,7 @@ type BrowserEvent = Pick<EventMessage, "v" | "id" | "site" | "type" | "name" | "
 function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]): value is BrowserEvent {
   if (!value || typeof value !== "object") return false;
   const e = value as Record<string, unknown>;
-  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && originOf(sites[e.site]!) === requestOrigin &&
+  if (!(e.v === 1 && typeof e.id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(e.id) && typeof e.site === "string" && Object.hasOwn(sites, e.site) && fits(sites[e.site]!, requestOrigin) &&
     (e.type === "pageview" || e.type === "custom") && typeof e.name === "string" &&
     e.name.length > 0 && e.name.length <= 80 && typeof e.session === "string" &&
     e.session.length <= 100 && typeof e.ts === "number" && Number.isFinite(e.ts) &&
@@ -61,35 +65,66 @@ async function anyReport(env: Env, ids: string[], days: number, offset: number, 
   return { ...r, sources: markOwn(r.sources, rootOf(env.SITES, ids[0]!)), lastYear: days === 1 || days === YEAR ? r.lastYear : await lastYear(env.DB, ids, r.from, now, own) };
 }
 /** Private dashboard API. Everything except signing in needs the session cookie. */
-async function api(request: Request, env: Env, url: URL): Promise<Response> {
-  const secret = env.DASHBOARD_PASSWORD, now = Date.now(), route = request.method + " " + url.pathname;
+async function api(request: Request, all: Env, url: URL): Promise<Response> {
+  const secret = all.DASHBOARD_PASSWORD, now = Date.now(), route = request.method + " " + url.pathname;
   if (!ready(secret)) return json({ error: "not_configured" }, 503);
-  if (route === "POST /api/login") {
-    if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "unknown" })).success) return json({ error: "too_many" }, 429);
-    const body = await request.json().catch(() => null) as { password?: unknown } | null;
-    if (!await checkPassword(secret, body?.password)) return json({ error: "wrong_password" }, 401);
-    return json({ ok: true }, 200, { "set-cookie": await sessionCookie(secret, now) });
+  const body = async () => { const raw = await request.text(); try { return raw.length <= MAX_BODY ? JSON.parse(raw) as unknown : null; } catch { return null; } };
+  const welcome = async (user: string) => json({ ok: true }, 200, { "set-cookie": await sessionCookie(secret, now, user) });
+  if (route === "GET /api/start") return json({ google: googleReady(all), apple: appleReady(all), left: await placesLeft(all.DB) });
+  if (route === "POST /api/login" || route === "POST /api/signin" || route === "POST /api/signup") {
+    if (all.LOGIN_LIMIT && !(await all.LOGIN_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "unknown" })).success) return json({ error: "too_many" }, 429);
+    const given = await body();
+    if (route === "POST /api/signin") { const found = await signIn(all.DB, given); return found ? welcome(found.user) : json({ error: "wrong_login" }, 401); }
+    if (route === "POST /api/signup") { const made = await signUp(all.DB, given, now); return "user" in made ? welcome(made.user) : json(made, made.error === "full" ? 403 : 400); }
+    if (!await checkPassword(secret, (given as { password?: unknown } | null)?.password)) return json({ error: "wrong_password" }, 401);
+    return welcome("");
   }
   if (route === "POST /api/logout") return json({ ok: true }, 200, { "set-cookie": clearCookie });
   // A shared link opens one read-only report. Its secret comes in a header, so it stays out of logs.
   if (route === "GET /api/shared") {
     const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
+    const everyone = await withPeople(all, now);
     if (!goodRange(days, offset, true)) return json({ error: "bad_range" }, 400);
-    const found = await sharedReport(env.DB, request.headers.get("x-share") || "", id => Object.hasOwn(env.SITES, id) ? withParts(env.SITES, id) : [], ids => anyReport(env, ids, days, offset, now));
-    return found ? json({ ...found, site: new URL(originOf(env.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
+    const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => anyReport(everyone, ids, days, offset, now));
+    return found ? json({ ...found, site: new URL(originOf(everyone.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
   }
-  // Google sends the owner back here; the signed state in the address says it was them.
-  if (route === "GET /api/google/callback") return finishGoogle(env, secret, url, now);
-  if (!await signedIn(secret, request.headers.get("cookie"), now)) return json({ error: "signed_out" }, 401);
-  if (route === "GET /api/sites") return json(Object.entries(env.SITES).filter(([, s]) => typeof s === "string").map(([id, s]) => ({ id, name: new URL(originOf(s)).host })));
-  if (route === "GET /api/google/start") return startGoogle(env, secret, url, now);
-  // Alerts on this phone or laptop, for all sites at once.
+  if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
+    const google = url.pathname.includes("google"); if (!(google ? googleReady(all) : appleReady(all))) return go(url.origin + "/#login");
+    const t = await ticket(secret, "login", now); return go(google ? googleAddress(all, url.origin, t.state, false) : appleAddress(all, url.origin, t.state), t.cookie);
+  }
+  if (route === "GET /api/google/callback" || route === "POST /api/apple/callback") {
+    const google = url.pathname.includes("google"), form = google ? url.searchParams : new URLSearchParams((await request.text()).slice(0, 8000)), code = form.get("code"), why = await redeem(secret, form.get("state"), request.headers.get("cookie"), now), home = (hash: string, ...c: string[]) => go(url.origin + "/#" + hash, usedTicket, ...c);
+    // "search" or "search-<account>": whose Search Console was asked for is part of the signed ticket.
+    if (google && why?.startsWith("search")) { if (code) await keepSearch(all, secret, url.origin, code, why.slice(7)); return home("search"); }
+    if (why !== "login" || !code) return home("login=cancelled");
+    const who = google ? await googlePerson(all, url.origin, code, now) : await applePerson(all, url.origin, code, now); if (!who) return home("login=cancelled");
+    if (who.verified && all.OWNER_EMAIL && who.email === all.OWNER_EMAIL.trim().toLowerCase()) return home("overview", await sessionCookie(secret, now));
+    const made = await enter(all.DB, who, now); return "error" in made ? home("login=" + made.error) : home("overview", await sessionCookie(secret, now, made.user));
+  }
+  const user = await signedIn(secret, request.headers.get("cookie"), now), mine = user ? await account(all.DB, user) : undefined;
+  if (user === undefined || (user && !mine)) return json({ error: "signed_out" }, 401);
+  // From here on `env` knows only the sites this person may see, so nothing below can reach another account's.
+  const env: Env = user ? { ...all, SITES: mine!.site ? { [mine!.site]: mine!.origin! } : {} } : all;
+  if (route === "GET /api/me") return json(me(env.SITES, mine));
+  if (user) {
+    if (route === "POST /api/site") { const made = await addSite(all, user, (await body() as { address?: unknown } | null)?.address, now); return json(made, "error" in made ? 400 : 200); }
+    if (route === "DELETE /api/site") { await removeSite(env.DB, user); return json({ ok: true }); }
+    if (route === "DELETE /api/account") { await removeUser(env.DB, user); return json({ ok: true }, 200, { "set-cookie": clearCookie }); }
+  } else {
+    if (route === "GET /api/people") return json(await people(env.DB));
+    if (route === "DELETE /api/people") { await removeUser(env.DB, url.searchParams.get("id") || ""); return json({ ok: true }); }
+  }
+  if (route === "GET /api/google/start") {
+    if (!googleReady(env)) return go(url.origin + "/#search");
+    const t = await ticket(secret, user ? "search-" + user : "search", now); return go(googleAddress(env, url.origin, t.state, true), t.cookie);
+  }
+  // Alerts on this phone or laptop, for all of the account's sites at once.
   if (route === "GET /api/push") return json({ key: (await pushKeys(env.DB)).public });
-  if (route === "GET /api/push/latest") return json((await env.DB.prepare("SELECT id, title, detail, at FROM alerts WHERE at > ? AND at = (SELECT max(at) FROM alerts) LIMIT 5").bind(now - 2 * 3_600_000).all()).results);
+  if (route === "GET /api/push/latest") return json((await env.DB.prepare("SELECT id, title, detail, at FROM alerts WHERE site_id IN (SELECT value FROM json_each(?1)) AND at > ?2 AND at = (SELECT max(at) FROM alerts WHERE site_id IN (SELECT value FROM json_each(?1))) LIMIT 5").bind(JSON.stringify(Object.keys(env.SITES)), now - 2 * 3_600_000).all()).results);
   if (route === "POST /api/push" || route === "DELETE /api/push") {
-    const body = await request.json().catch(() => null) as { endpoint?: unknown } | null, endpoint = body?.endpoint;
+    const endpoint = (await body() as { endpoint?: unknown } | null)?.endpoint;
     if (request.method === "DELETE") { if (typeof endpoint === "string") await removeDevice(env.DB, endpoint); return json({ ok: true }); }
-    const made = await addDevice(env.DB, endpoint, now); if ("error" in made) return json(made, 400);
+    const made = await addDevice(env.DB, endpoint, now, user); if ("error" in made) return json(made, 400);
     // The first message proves the whole route works.
     return await wake(env.DB, now, endpoint as string) ? json(made) : json({ error: "push_failed" }, 502);
   }
@@ -105,8 +140,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (route === "DELETE /api/shares") { await env.DB.prepare("DELETE FROM shares WHERE site_id = ? AND digest = ?").bind(site, id).run(); return json({ ok: true }); }
   if (route === "DELETE /api/goals") { await env.DB.prepare("DELETE FROM goals WHERE site_id = ? AND id = ?").bind(site, id).run(); return json({ ok: true }); }
   if (route === "POST /api/goals" || route === "POST /api/shares" || route === "POST /api/notes") {
-    const raw = await request.text(); let body: unknown; try { body = raw.length <= MAX_BODY ? JSON.parse(raw) : null; } catch { body = null; }
-    const made = route === "POST /api/goals" ? await addGoal(env.DB, site, body) : route === "POST /api/notes" ? await addNote(env.DB, site, body) : await addShare(env.DB, site, body, now);
+    const given = await body(), made = route === "POST /api/goals" ? await addGoal(env.DB, site, given) : route === "POST /api/notes" ? await addNote(env.DB, site, given) : await addShare(env.DB, site, given, now);
     return "error" in made ? json(made, 400) : json(made);
   }
   if (request.method === "GET" && ["report", "insights", "games", "goals", "page", "bots", "stories", "search"].includes(url.pathname.slice(5))) {
@@ -118,7 +152,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     if (route === "GET /api/goals") return json((await goals(env.DB, ids, from, now)).map(g => ({ ...g, sources: markOwn(g.sources, rootOf(env.SITES, site)) })));
     if (route === "GET /api/bots") return json(await bots(env.DB, ids, from, now));
     if (route === "GET /api/stories") return json(await stories(env.DB, ids, from, now, offset));
-    if (route === "GET /api/search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now));
+    if (route === "GET /api/search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now, user));
     const page = await onePage(env.DB, env.SITES, ids, url.searchParams.get("name") || "", from, now);
     return page ? json(page) : json({ error: "unknown_page" }, 404);
   }
@@ -126,17 +160,21 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 }
 const goodRange = (days: number, offset: number, year = false) => (RANGES.includes(days) || (year && days === YEAR)) && Number.isInteger(offset) && Math.abs(offset) <= 840;
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const origin = request.headers.get("origin") || ""; const cors = corsHeaders(origin, env); const url = new URL(request.url);
+  async fetch(request: Request, own: Env): Promise<Response> {
+    const origin = request.headers.get("origin") || ""; const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) return api(request, own, url);
+    // The owner's sites are known without a lookup.
+    const guest = !!origin && !isAllowed(origin, own) && !!own.DB, env = guest ? await withPeople(own, Date.now()) : own; const cors = corsHeaders(origin, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname === "/health") return json({ ok: true, service: "klixbait-ingest", version: 1 });
-    if (url.pathname.startsWith("/api/")) return api(request, env, url);
     if (url.pathname !== "/v1/collect" || request.method !== "POST") return json({ error: "Not found" }, 404, cors);
     // The tracker sends text/plain (no CORS preflight, works with sendBeacon); the body is still JSON.
     const type = request.headers.get("content-type") || "";
     if (!type.includes("application/json") && !type.includes("text/plain")) return json({ error: "Expected JSON" }, 415, cors);
     if (!origin) return json({ error: "Origin required" }, 403, cors);
     if (!isAllowed(origin, env)) return json({ error: "Origin not allowed" }, 403, cors);
+    // The database's daily allowance is shared, so one busy guest site can't use up everyone's.
+    if (guest && env.GUEST_LIMIT && !(await env.GUEST_LIMIT.limit({ key: origin })).success) return json({ error: "Too many requests" }, 429, cors);
     let raw: string; try { raw = await request.text(); } catch { return json({ error: "Invalid request body" }, 400, cors); }
     if (new TextEncoder().encode(raw).byteLength > 48_000) return json({ error: "Payload too large" }, 413, cors);
     let body: { events?: unknown[]; leave?: unknown; alive?: unknown }; try { body = JSON.parse(raw) as typeof body; if (!body) throw 0; } catch { return json({ error: "Invalid JSON" }, 400, cors); }
@@ -167,13 +205,19 @@ export default {
     catch { return json({ error: "Temporarily unable to accept events" }, 503, cors); }
     return json({ accepted: messages.length }, 202, cors);
   },
-  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+  async scheduled(event: ScheduledController, own: Env): Promise<void> {
+    const { owners } = await userSites(own, event.scheduledTime), env = await withPeople(own, event.scheduledTime);
     // The clean-up comes first, so a failing check can never keep city data longer than promised.
     if (new Date(event.scheduledTime).getUTCHours() === 3) await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await settle(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await rollUp(env.DB, Object.keys(env.SITES), Number(env.TIME_OFFSET ?? 0), event.scheduledTime);
-    let fresh = 0; for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") fresh += (await check(env, withParts(env.SITES, id), event.scheduledTime)).length;
-    if (fresh) await wake(env.DB, event.scheduledTime);
+    const awake = new Set<string>();
+    for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") {
+      const owner = owners.get(id) ?? "";
+      // ALERT_URL is the owner's own channel.
+      if ((await check(owner ? { DB: env.DB, SITES: env.SITES } : env, withParts(env.SITES, id), event.scheduledTime)).length) awake.add(owner);
+    }
+    for (const owner of awake) await wake(env.DB, event.scheduledTime, undefined, owner);
   },
   queue: (batch: MessageBatch<EventBatchMessage>, env: Env) => consume(batch, env),
 };

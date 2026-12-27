@@ -19,21 +19,23 @@ export function goodEndpoint(v: unknown): v is string {
   try { const u = new URL(v); return u.protocol === "https:" && !u.port && HOSTS.test(u.hostname); } catch { return false; }
 }
 const MAX_DEVICES = 20;
-export async function addDevice(db: D1Database, endpoint: unknown, now: number): Promise<{ ok: true } | { error: string }> {
+export async function addDevice(db: D1Database, endpoint: unknown, now: number, owner = ""): Promise<{ ok: true } | { error: string }> {
   if (!goodEndpoint(endpoint)) return { error: "bad_device" };
-  await db.prepare("INSERT OR IGNORE INTO push (endpoint, created) SELECT ?1, ?2 WHERE (SELECT count(*) FROM push) < ?3").bind(endpoint, now, MAX_DEVICES).run();
-  return (await db.prepare("SELECT 1 FROM push WHERE endpoint = ?").bind(endpoint).all()).results.length ? { ok: true } : { error: "too_many_devices" };
+  await db.prepare("INSERT INTO push (endpoint, created, owner) SELECT ?1, ?2, ?4 WHERE (SELECT count(*) FROM push WHERE owner = ?4) < ?3 ON CONFLICT (endpoint) DO UPDATE SET owner = ?4").bind(endpoint, now, MAX_DEVICES, owner).run();
+  return (await db.prepare("SELECT 1 FROM push WHERE endpoint = ? AND owner = ?").bind(endpoint, owner).all()).results.length ? { ok: true } : { error: "too_many_devices" };
 }
 export async function removeDevice(db: D1Database, endpoint: string): Promise<void> { await db.prepare("DELETE FROM push WHERE endpoint = ?").bind(endpoint).run(); }
 
 export async function token(keys: Keys, audience: string, now: number): Promise<string> {
-  const text = url64(JSON.stringify({ typ: "JWT", alg: "ES256" })) + "." + url64(JSON.stringify({ aud: audience, exp: Math.floor(now / 1000) + 12 * 3600, sub: "https://kliqbaits.falsewinger.com" }));
-  const key = await crypto.subtle.importKey("jwk", keys.private, SIGN, false, ["sign"]);
+  return es256(await crypto.subtle.importKey("jwk", keys.private, SIGN, false, ["sign"]), { aud: audience, exp: Math.floor(now / 1000) + 12 * 3600, sub: "https://kliqbaits.falsewinger.com" });
+}
+export async function es256(key: CryptoKey, claims: object, head: object = {}): Promise<string> {
+  const text = url64(JSON.stringify({ typ: "JWT", alg: "ES256", ...head })) + "." + url64(JSON.stringify(claims));
   return text + "." + url64(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(text)));
 }
-/** Wakes one device, or all of them. A device that unsubscribed is forgotten. */
-export async function wake(db: D1Database, now: number, only?: string): Promise<number> {
-  const devices = only ? [only] : (await db.prepare("SELECT endpoint FROM push").all<{ endpoint: string }>()).results.map(d => d.endpoint); if (!devices.length) return 0;
+/** Wakes one device, or all of an account. A device that unsubscribed is forgotten. */
+export async function wake(db: D1Database, now: number, only?: string, owner = ""): Promise<number> {
+  const devices = only ? [only] : (await db.prepare("SELECT endpoint FROM push WHERE owner = ?").bind(owner).all<{ endpoint: string }>()).results.map(d => d.endpoint); if (!devices.length) return 0;
   const keys = await pushKeys(db);
   const sent = await Promise.all(devices.map(async endpoint => {
     try {

@@ -35,7 +35,7 @@ export const times = (s: { views: number; usual: number | null }) => s.usual ===
 export const Against = ({ v }: { v: number | null }) => v === null ? <>–</> : <b className={v >= 1.15 ? "good" : v < 0.85 ? "bad" : undefined}>{v >= 10 ? Math.round(v) : v.toFixed(1)}×</b>;
 const hours = (h: number) => h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${Math.floor(h)} h`;
 /** Views so far as a line, the usual story as a dashed one. */
-function Curve({ s }: { s: Story }) {
+export function Curve({ s }: { s: Story }) {
   const W = 480, H = 150, top = Math.max(4, s.views, ...(s.usualCurve ?? [])), pt = (h: number, v: number) => `${(h / 24 * W).toFixed(1)} ${(H - 4 - v / top * (H - 14)).toFixed(1)}`, now = s.age < 24 ? [...s.curve.map((v, h) => pt(h, v)), pt(s.age, s.views)] : s.curve.map((v, h) => pt(h, v)), [x, y] = now[now.length - 1]!.split(" ");
   return <figure className="curve"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${num.format(s.views)} views after ${hours(s.age)}${s.usual === null ? "" : `, usually ${num.format(Math.round(s.usual))}`}`}><line x1="0" x2={W} y1={H - 4} y2={H - 4} className="grid" />{s.usualCurve && <path className="usual" d={"M" + s.usualCurve.map((v, h) => pt(h, v)).join("L")} />}<path className="line" d={"M" + now.join("L")} /><circle cx={x} cy={y} r="4.5" /></svg><figcaption><span>First reader</span>{s.usualCurve && <span className="key">Usual story</span>}<span>24 h</span></figcaption></figure>;
 }

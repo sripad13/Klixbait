@@ -9,7 +9,7 @@ import { forgetPlaces, live, markOwn, report } from "../src/report.ts";
 const SITE = "https://a.example", PASSWORD = "correct horse battery";
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql", "0006_accounts.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     // D1 numbers its parameters (?1, ?2); node:sqlite takes the same as a plain list.
@@ -93,20 +93,20 @@ const call = (path: string, init: RequestInit = {}, env: object = {}) => worker.
 const login = (password: unknown, env = {}) => call("/api/login", { method: "POST", body: JSON.stringify({ password }) }, env);
 
 test("the API is closed without a password set, a login or a genuine cookie", async () => {
-  assert.equal((await call("/api/sites", {}, { DASHBOARD_PASSWORD: undefined })).status, 503);
+  assert.equal((await call("/api/me", {}, { DASHBOARD_PASSWORD: undefined })).status, 503);
   assert.equal((await login("short", { DASHBOARD_PASSWORD: "short" })).status, 503);
   assert.equal((await login("wrong")).status, 401); assert.equal((await login(undefined)).status, 401);
-  for (const p of ["/api/sites", "/api/live?site=site_a", "/api/report?site=site_a&days=7"]) assert.equal((await call(p)).status, 401, p);
+  for (const p of ["/api/me", "/api/live?site=site_a", "/api/report?site=site_a&days=7"]) assert.equal((await call(p)).status, 401, p);
   const ok = await login(PASSWORD); assert.equal(ok.status, 200);
   const cookie = ok.headers.get("set-cookie")!.split(";")[0]!;
   assert.match(ok.headers.get("set-cookie")!, /HttpOnly; Secure; SameSite=Strict/);
-  assert.equal((await call("/api/sites", { headers: { cookie } })).status, 200);
+  assert.equal((await call("/api/me", { headers: { cookie } })).status, 200);
   assert.equal((await call("/api/report?site=site_a&days=7", { headers: { cookie } })).status, 200);
   assert.equal((await call("/api/report?site=nope&days=7", { headers: { cookie } })).status, 404);
   assert.equal((await call("/api/report?site=site_a&days=9999", { headers: { cookie } })).status, 400);
   const later = cookie.replace(/=(\d+)/, (_, t) => "=" + (Number(t) + 1));
-  assert.equal((await call("/api/sites", { headers: { cookie: later } })).status, 401, "changed expiry");
-  assert.equal((await call("/api/sites", { headers: { cookie } }, { DASHBOARD_PASSWORD: "a different password" })).status, 401);
+  assert.equal((await call("/api/me", { headers: { cookie: later } })).status, 401, "changed expiry");
+  assert.equal((await call("/api/me", { headers: { cookie } }, { DASHBOARD_PASSWORD: "a different password" })).status, 401);
 });
 
 test("too many sign-in attempts are refused", async () => {
@@ -120,8 +120,8 @@ test("a site's parts are reported inside it, with their address on each page", a
   add(db, { session_id: "x", client_ts: NOW - 40_000, site_id: "site_b", origin: "https://b.example" });
   const env = { DB, SITES: { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" }, site_b: "https://b.example" } };
   const cookie = (await login(PASSWORD)).headers.get("set-cookie")!.split(";")[0]!;
-  const list = await (await call("/api/sites", { headers: { cookie } }, env)).json() as { id: string }[];
-  assert.deepEqual(list.map(s => s.id), ["site_a", "site_b"]);
+  const list = await (await call("/api/me", { headers: { cookie } }, env)).json() as { sites: { id: string }[] };
+  assert.deepEqual(list.sites.map(s => s.id), ["site_a", "site_b"]);
   const r = await report(DB, ["site_a", "site_g"], 7, 0, NOW);
   assert.equal(r.totals.visits, 2);
   assert.deepEqual(r.pages.map(p => p.name).sort(), ["/", "games.a.example/"]);
