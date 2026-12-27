@@ -32,6 +32,7 @@ const HeatPage = () => <figure className="l-heat" aria-label="A sample story wit
 type Mark = true | false | string;
 const TOOLS = ["Kliqbaits", "Google Analytics", "Plausible", "Microsoft Clarity"];
 const ROWS: [string, Mark[]][] = [
+  ["Counts visits with a common ad blocker on", [true, false, "If you set up a proxy", false]],
   ["Works without cookies", [true, false, true, false]],
   ["Heatmaps of taps and reading depth", [true, false, "Reading depth only", true]],
   ["Taps that go wrong: repeated, or on something dead", [true, false, false, true]],
@@ -50,7 +51,7 @@ export default function Landing() {
   return <div className="landing night">
     <header className="topbar"><a className="brand" href="#"><img src={logo} alt="" width="34" height="34" /><span>Kliqbaits</span></a><nav aria-label="On this page"><a href="#see">What you see</a><a href="#versus">Compare</a><a href="#privacy">Privacy</a></nav><div className="tools"><a className="l-signin" href="#login">Sign in</a></div></header>
     <main>
-      <section className="l-hero"><SampleGlobe /><div className="l-lead"><h1>Know what readers did, not just that they came</h1><p>See who is on your site right now, how far they read, where they tap, and whether today's story is beating your usual one. No cookies needed.</p><div className="l-go">{start}{places && <span>{places}</span>}</div></div></section>
+      <section className="l-hero"><SampleGlobe /><div className="l-lead"><h1>Count readers even with ad blockers on and cookies off</h1><p>Then see who is on your site right now, how far they read, where they tap, and whether today's story is beating your usual one.</p><div className="l-go">{start}{places && <span>{places}</span>}</div></div></section>
 
       <div className="l-wrap" id="see">
         <section className="l-row"><div className="l-say"><h2>By lunch, you know if a story is working</h2><p>Every new story is drawn against your own usual story at the same age. Two hours in, you can see whether to push it, follow it up or leave it alone.</p></div>
@@ -65,7 +66,8 @@ export default function Landing() {
 
         <section id="versus" className="l-versus"><h2>How it compares</h2><p>Built for people who publish stories and games. If you need to watch single visits or measure a shop's ads, one of the others will suit you better.</p>
           <table><thead><tr><td />{TOOLS.map(t => <th scope="col" key={t}>{t}</th>)}</tr></thead><tbody>{ROWS.map(([name, marks]) => <tr key={name}><th scope="row">{name}</th>{marks.map((m, i) => <td key={i} data-tool={TOOLS[i]}><Cell v={m} /></td>)}</tr>)}</tbody></table>
-          <p className="l-sample">As each tool comes out of the box, checked in December 2026. Tools change, so look before you decide.</p></section>
+          <p className="l-sample">As each tool comes out of the box, checked in December 2026. Tools change, so look before you decide.</p>
+          <p className="l-sample">Ad blockers work from lists of known addresses. Kliqbaits is on none of the lists behind uBlock Origin, AdGuard, Brave and Firefox, checked in December 2026. Lists change, some blockers hide part of the reading figures, and one set to stop every outside script stops Kliqbaits too.</p></section>
 
         <section id="privacy" className="l-privacy"><h2>What it keeps about your readers</h2><div><section><h3>Kept</h3><ul><li>The page, the time, and the site that sent them</li><li>How far they read, for how long, and where on the page they tapped</li><li>Country, kind of device and browser</li><li>City, for 24 hours, so the live map works</li></ul></section><section><h3>Never kept</h3><ul><li>Cookies or an ID that follows someone from visit to visit</li><li>IP addresses</li><li>Anything people type</li><li>Recordings of a visit</li></ul></section></div>
           <p>To count returning readers, the reader's own browser remembers the date of its last visit. Kliqbaits doesn't do this in Europe, or for anyone who asks not to be tracked.</p></section>
