@@ -6,6 +6,7 @@ import { shownSeries, Trend, type Metric } from "./Trend";
 import { Change, Choice, length, linked, num, places, plain, problem, Ranked, Section, sources, Waiting } from "./ui";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
 import PageView from "./PageView";
+import logo from "/icon.svg";
 
 const Live = lazy(() => import("./Live"));
 const Realtime = lazy(() => import("./realtime/Realtime"));
@@ -51,7 +52,7 @@ function Install({ site }: { site: Site }) {
   const code = `<script defer src="${location.origin}/k.js" data-site="${site.id}"></script>`; const [copied, setCopied] = useState(false);
   return <div className="notice install"><h2>No visits yet for {site.name}</h2><p>Add this line inside the head of every page. Visits show up here within a few seconds.</p><pre>{code}</pre><button className="primary" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy"}</button></div>;
 }
-const Brand = ({ link = true }) => { const inside = <><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" /><path d="M12.5 9.5v13l10-6.500z" /></svg><span>Kliqbaits</span></>; return link ? <a className="brand" href="#overview">{inside}</a> : <div className="brand">{inside}</div>; };
+const Brand = ({ link = true }) => { const inside = <><img src={logo} alt="" width="34" height="34" /><span>Kliqbaits</span></>; return link ? <a className="brand" href="#overview">{inside}</a> : <div className="brand">{inside}</div>; };
 function ThemeButton() { const [dark, flip] = useDark(); return <button className="icon" onClick={flip} aria-label={dark ? "Use light colours" : "Use dark colours"} title={dark ? "Light" : "Dark"}>{dark ? <Sun /> : <Moon />}</button>; }
 
 function Login({ first, onDone }: { first?: string; onDone(): void }) {
