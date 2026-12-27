@@ -127,7 +127,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       }
       if (!flat) { sphere(); ctx.strokeStyle = ink.rim; ctx.lineWidth = 1.5; ctx.stroke(); }
       if (zoom >= 1.5) { // country names, biggest first, skipping any that would overlap
-        ctx.font = "500 11px Geist, Inter, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.font = "500 11px Azetica, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillStyle = ink.text; ctx.strokeStyle = ink.around; ctx.lineWidth = 3; ctx.lineJoin = "round";
         const taken = groups.current.map(c => proj([c.lng, c.lat])).filter(q => !!q).map(q => [q[0] - 22, q[1] - 22, q[0] + 22, q[1] + 22]);
         for (const l of LABELS) {
