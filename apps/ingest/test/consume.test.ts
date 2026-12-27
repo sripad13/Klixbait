@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { consume } from "../src/consume.ts";
 
-const MIGRATION = readFileSync(new URL("../migrations/0001_events.sql", import.meta.url), "utf8");
+const MIGRATION = ["0001_events.sql", "0002_context.sql"].map(f => readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 function fakeD1(failOn?: string) {
   const db = new DatabaseSync(":memory:");
@@ -35,7 +35,7 @@ function message(body: unknown) {
 const ev = (id: string, over: Record<string, unknown> = {}) => ({
   v: 1, id, site: "site_abc123", type: "pageview", name: "pageview", session: "s1", ts: 1700000000000,
   url: "https://work.falsewinger.com/a", path: "/a", receivedAt: 1700000000500,
-  origin: "https://work.falsewinger.com", userAgent: "test", ...over,
+  origin: "https://work.falsewinger.com", ...over,
 });
 const run = (env: object, ...msgs: ReturnType<typeof message>[]) => consume({ messages: msgs } as never, env as never);
 const count = (db: DatabaseSync) => (db.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n;

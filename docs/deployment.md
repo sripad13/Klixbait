@@ -1,25 +1,33 @@
-# Deployment checklist
+# Deployment
 
-## Cloudflare resources
-1. Create Queue `klixbait-events`.
-2. Configure the queue producer in `apps/ingest/wrangler.jsonc`.
-3. Add the queue consumer processor in a later milestone.
-4. Set `ALLOWED_ORIGINS` to exact permitted origins (first test: `https://work.falsewinger.com`).
-5. Deploy the Worker and verify `/health`.
-6. Provision analytical storage before accepting production traffic.
+One Worker, `klixbait-ingest`, does everything: collects events (`/v1/collect`), processes the queue, serves the private API (`/api/*`), the dashboard, and the tracker script (`/k.js`). Merging to `main` deploys it; the dashboard and tracker are built by `build:site` during that deploy.
+
+## Before a deploy that adds a migration
+Migrations are not run by the deploy. Apply them first:
+```sh
+npx wrangler d1 migrations apply kliqbaits-events --remote --config apps/ingest/wrangler.jsonc
+```
+
+## Dashboard password
+Set the Worker secret `DASHBOARD_PASSWORD` (12 characters or more). Until it is set, the API refuses everyone. Changing it signs everyone out. Sign-in allows 5 tries a minute per address.
+
+## Adding a website
+Add `"site_id": "https://origin"` to `SITES` in both `wrangler.jsonc` files (production and `previews`), then put this in the site's head:
+```html
+<script defer src="https://klixbait-ingest.sripad48.workers.dev/k.js" data-site="site_id"></script>
+```
+Events are accepted only when the site id and the page's origin match.
+
+## What is stored about visitors
+- A random id per browser session. No cookies, no fingerprint.
+- Country, device type and browser name. The IP address and full user agent are never stored.
+- City and position (rounded to about 11 km) for the live map; the daily job deletes them after 24 hours.
+- URLs keep only the path and `utm_*` values.
 
 ## Local development
 ```sh
-corepack enable
-pnpm install
+corepack enable && pnpm install
 pnpm --filter @klixbait/ingest dev
+pnpm --filter @klixbait/dashboard exec vite --mode sample   # dashboard with invented data
 ```
-
-## Secrets
-Never put Cloudflare API tokens, privileged credentials or signing secrets in Git. Use Cloudflare secrets/environment variables.
-
-## Current limitations
-- This scaffold does not yet create sites, issue site IDs, process queue messages or persist analytics.
-- The public endpoint requires an exact origin allowlist.
-- The tracker currently captures pageviews and custom events only. Click/scroll heatmap capture is a separate opt-in module to implement after ingestion/storage is ready.
-- Do not install on the public test site until Worker, queue consumer, storage and site configuration are deployed and tested end-to-end.
+Never put tokens or secrets in Git.

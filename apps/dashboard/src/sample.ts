@@ -1,15 +1,8 @@
-// SAMPLE DATA. Nothing here comes from the pipeline. The Realtime view only depends on the
-// Visitor type, so replacing useSampleVisitors() with an API-backed hook makes it live.
+// Invented data in the same shape as the API, used only by the sample build.
 import { useEffect, useState } from "react";
 
-export type SourceKind = "ai" | "search" | "social" | "referral" | "direct";
-export type Visitor = {
-  id: string; // random per session: never derived from the device or person
-  city: string; cc: string; lat: number; lng: number; tz: string;
-  source: string; kind: SourceKind; device: "desktop" | "mobile";
-  trail: { path: string; at: number }[]; // oldest first; the last entry is the current page
-};
-export const WINDOW_MS = 10 * 60_000;
+import type { LiveVisitor as Visitor, Report } from "../../ingest/src/types";
+const WINDOW_MS = 10 * 60_000;
 
 const CITIES: [string, string, number, number, string, number][] = [
   ["New York", "US", 40.71, -74.01, "America/New_York", 4], ["Austin", "US", 30.27, -97.74, "America/Chicago", 3],
@@ -24,7 +17,7 @@ const CITIES: [string, string, number, number, string, number][] = [
   ["Tokyo", "JP", 35.68, 139.69, "Asia/Tokyo", 2], ["Jakarta", "ID", -6.21, 106.85, "Asia/Jakarta", 1], ["Sydney", "AU", -33.87, 151.21, "Australia/Sydney", 1],
 ];
 const PATHS = ["/", "/fpl-tips-gw15", "/man-united-transfer-news", "/f1-abu-dhabi-qualifying", "/barcelona-injury-update", "/premier-league-table", "/champions-league-fixtures", "/ipl-auction-tracker", "/fpl-captain-picks", "/newsletter", "/about"];
-const SOURCES: [string, SourceKind][] = [["Google", "search"], ["Direct", "direct"], ["ChatGPT", "ai"], ["X", "social"], ["Google", "search"], ["Perplexity", "ai"], ["Bing", "search"], ["Reddit", "social"], ["Direct", "direct"], ["newsnow.co.uk", "referral"], ["DuckDuckGo", "search"], ["Claude", "ai"]];
+const SOURCES: [string, string][] = [["Google", "search"], ["Direct", "direct"], ["ChatGPT", "ai"], ["X", "social"], ["Google", "search"], ["Perplexity", "ai"], ["Bing", "search"], ["Reddit", "social"], ["Direct", "direct"], ["newsnow.co.uk", "referral"], ["DuckDuckGo", "search"], ["Claude", "ai"]];
 
 let seed = 20261227;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
@@ -41,7 +34,7 @@ function visitor(c: (typeof CITIES)[number], lastAt: number): Visitor {
   }
   return { id: "s" + ++serial, city: c[0], cc: c[1], lat: c[2], lng: c[3], tz: c[4], source, kind, device: rnd() < 0.45 ? "mobile" : "desktop", trail };
 }
-export const lastSeen = (v: Visitor) => v.trail[v.trail.length - 1]!.at;
+const lastSeen = (v: Visitor) => v.trail[v.trail.length - 1]!.at;
 const byRecent = (a: Visitor, b: Visitor) => lastSeen(b) - lastSeen(a);
 
 function initial(): Visitor[] {
@@ -69,4 +62,33 @@ export function useSampleVisitors(onArrive: (v: Visitor) => void): Visitor[] {
     return () => clearInterval(t);
   }, [onArrive]);
   return visitors;
+}
+
+const share = (total: number, list: [string, number, string?][]) => list.map(([name, part, kind]) => ({ name, kind, n: Math.round(total * part) }));
+export function sampleReport(days: number): Report {
+  const now = Date.now(), step = days === 1 ? 3_600_000 : 86_400_000; const start = new Date(now);
+  if (days === 1) start.setMinutes(0, 0, 0); else start.setHours(0, 0, 0, 0);
+  const count = days === 1 ? 24 : days, from = +start - (count - 1) * step;
+  const series = Array.from({ length: count }, (_, i) => {
+    const t = from + i * step, d = new Date(t), wave = Math.sin(i * 12.9898) * 0.09 + Math.sin(i * 4.1) * 0.06;
+    const busy = days === 1 ? 0.25 + 0.75 * Math.max(0, Math.sin((d.getHours() - 6) / 18 * Math.PI)) : (d.getDay() % 6 ? 0.86 : 1.18);
+    const part = i === count - 1 ? Math.max(0.05, (now - t) / step) : 1;
+    const visits = Math.round((days === 1 ? 210 : 2900) * busy * (0.78 + 0.32 * i / count + wave) * part);
+    return { t, visits, views: Math.round(visits * (2.35 + wave)) };
+  });
+  const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0);
+  const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008]]);
+  return {
+    from, to: now, step, series,
+    totals: { visits, views, events: Math.round(visits * .061), seconds: 168 },
+    previous: { visits: Math.round(visits / 1.184), views: Math.round(views / 1.217), events: Math.round(visits * .061 / 1.093), seconds: 151 },
+    sources: share(visits, [["Google", .401, "search"], ["Direct", .2, "direct"], ["X", .114, "social"], ["Facebook", .074, "social"], ["Instagram", .054, "social"], ["ChatGPT", .042, "ai"], ["Reddit", .031, "social"], ["Bing", .024, "search"], ["Perplexity", .019, "ai"], ["newsnow.co.uk", .016, "referral"], ["Gemini", .012, "ai"], ["Claude", .009, "ai"], ["Copilot", .004, "ai"]]),
+    campaigns: share(visits, [["gw15-newsletter", .038], ["transfer-window", .024], ["abu-dhabi-live", .013]]),
+    pages: pages.map(p => ({ ...p, visits: Math.round(p.n * .72) })),
+    entries: share(visits, [["/fpl-tips-gw15", .24], ["/man-united-transfer-news", .19], ["/", .14], ["/f1-abu-dhabi-qualifying", .13], ["/premier-league-table", .09], ["/barcelona-injury-update", .08], ["/ipl-auction-tracker", .06]]),
+    events: share(visits, [["newsletter_signup", .031], ["video_play", .021], ["share_article", .009]]),
+    countries: share(visits, [["IN", .29], ["GB", .21], ["US", .16], ["NG", .09], ["KE", .045], ["ZA", .038], ["AE", .033], ["AU", .028], ["ES", .024], ["BR", .02], ["SG", .015], ["DE", .013]]),
+    devices: share(visits, [["mobile", .71], ["desktop", .26], ["tablet", .03]]),
+    browsers: share(visits, [["Chrome", .58], ["Safari", .24], ["Samsung Internet", .07], ["Firefox", .05], ["Edge", .04], ["Opera", .02]]),
+  };
 }

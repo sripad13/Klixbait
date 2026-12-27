@@ -28,6 +28,8 @@ jobs:
             const same = (a, b) => path.resolve(a) === path.resolve("apps/ingest", b);
             if (!same(root.main, app.main)) throw new Error("main differs");
             delete root.main; delete app.main;
+            if (!same(root.assets.directory, app.assets.directory)) throw new Error("assets.directory differs");
+            delete root.assets.directory; delete app.assets.directory;
             for (const [i, d] of (root.d1_databases || []).entries()) {
               const other = (app.d1_databases || [])[i] || {};
               if (!same(d.migrations_dir, other.migrations_dir)) throw new Error("migrations_dir differs");
