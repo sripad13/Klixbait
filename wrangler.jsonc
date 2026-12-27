@@ -10,6 +10,9 @@
   "main": "apps/ingest/src/index.ts",
   "compatibility_date": "2025-03-20",
   "observability": { "enabled": true },
+  "routes": [{ "pattern": "kliqbaits.falsewinger.com", "custom_domain": true }],
+  // Setting routes turns workers.dev off unless this says otherwise; installed trackers may still use it.
+  "workers_dev": true,
   // In config, not the dashboard: `wrangler deploy` deletes dashboard-only vars.
   "vars": { "SITES": { "site_work": "https://work.falsewinger.com" } },
   // The dashboard and the tracker script (/k.js), built by every deploy.

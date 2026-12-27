@@ -1,6 +1,6 @@
 # Deployment
 
-One Worker, `klixbait-ingest`, does everything: collects events (`/v1/collect`), processes the queue, serves the private API (`/api/*`), the dashboard, and the tracker script (`/k.js`). Merging to `main` deploys it; the dashboard and tracker are built by `build:site` during that deploy.
+One Worker, `klixbait-ingest`, does everything: collects events (`/v1/collect`), processes the queue, serves the private API (`/api/*`), the dashboard, and the tracker script (`/k.js`). Merging to `main` deploys it to https://kliqbaits.falsewinger.com (the older klixbait-ingest.sripad48.workers.dev address still works); the dashboard and tracker are built by `build:site` during that deploy.
 
 ## Before a deploy that adds a migration
 Migrations are not run by the deploy. Apply them first:
@@ -14,7 +14,7 @@ Set the Worker secret `DASHBOARD_PASSWORD` (12 characters or more). Until it is 
 ## Adding a website
 Add `"site_id": "https://origin"` to `SITES` in both `wrangler.jsonc` files (production and `previews`), then put this in the site's head:
 ```html
-<script defer src="https://klixbait-ingest.sripad48.workers.dev/k.js" data-site="site_id"></script>
+<script defer src="https://kliqbaits.falsewinger.com/k.js" data-site="site_id"></script>
 ```
 Events are accepted only when the site id and the page's origin match.
 
