@@ -45,7 +45,7 @@ export default function PageView({ site, days, name, onError, period }: { site: 
   const seconds = n ? ((p.phone.seconds ?? 0) * p.phone.n + (p.wide.seconds ?? 0) * p.wide.n) / n : null, left = p.after.find(a => a.name === null)?.n ?? 0, steps = p.after.reduce((a, x) => a + x.n, 0);
   return <>{back}
     <h1 className="page-name">{pageLabel(p.name, p.title)}</h1><a className="page-url" href={p.url} target="_blank" rel="noreferrer">{p.url.replace("https://", "")}<ExternalLink /></a>
-    <Figures items={[["Views", num.format(p.views)], ["Visits", num.format(p.visits)], ["Time on the page", length(seconds)], ["Read most of it", most === null ? "–" : `${Math.round(most)}%`]]} />
+    <Figures items={[["Views", num.format(p.views)], ["Visits", num.format(p.visits)], ["Avg time on the page", length(seconds)], ["Read most of it", most === null ? "–" : `${Math.round(most)}%`]]} />
     <Section title="Heatmap" note={`From ${num.format(seen.n)} ${seen.n === 1 ? "view" : "views"} on ${which === "phone" ? "phones" : "laptops and tablets"}.${seen.n < 30 ? " With so few, treat it as a first hint." : ""}`}
       aside={<div className="picks"><Choice label="What to show" value={mode} onChange={setMode} options={[["scroll", "Scroll"], ["taps", "Taps"], ["stuck", "Wrong taps"]]} /><Choice label="Device" value={which} onChange={setDevice} options={[["phone", "Phones"], ["wide", "Laptops"]]} /></div>}>
       {mode === "stuck" && seen.n > 0 && <p className="lede">{seen.rage.length + seen.dead.length ? <><b>{num.format(seen.rage.length)}</b> quick repeated taps and <b>{num.format(seen.dead.length)}</b> taps that did nothing.</> : "No repeated taps, and no taps that did nothing."}</p>}
