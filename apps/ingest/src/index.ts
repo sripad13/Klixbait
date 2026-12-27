@@ -91,7 +91,6 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   return json({ error: "not_found" }, 404);
 }
 const goodRange = (days: number, offset: number) => RANGES.includes(days) && Number.isInteger(offset) && Math.abs(offset) <= 840;
-const DAILY = "17 3 * * *";
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("origin") || ""; const cors = corsHeaders(origin, env); const url = new URL(request.url);
@@ -130,7 +129,8 @@ export default {
     return json({ accepted: messages.length }, 202, cors);
   },
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
-    if (event.cron === DAILY) return forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
+    // The clean-up comes first, so a failing check can never keep city data longer than promised.
+    if (new Date(event.scheduledTime).getUTCHours() === 3) await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
     for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") await check(env, withParts(env.SITES, id), event.scheduledTime);
   },
   queue: (batch: MessageBatch<EventBatchMessage>, env: Env) => consume(batch, env),
