@@ -74,6 +74,7 @@ function Body({ page, r, site }: { page: Exclude<Page, "realtime">; r: Report; s
     </section>
     <Now site={site.id} />
     <Trend report={r} />
+    {r.sites.length > 1 && <Bars title="Websites" unit="Visits" items={plain(r.sites)} total={t.visits} empty="" />}
     <div className="cols"><Bars title="Top sources" unit="Visits" items={plain(r.sources).slice(0, 6)} total={t.visits} empty="No visits in this period." /><Bars title="Top pages" unit="Views" items={plain(r.pages).slice(0, 6)} empty="No page views in this period." /><Bars title="Countries" unit="Visits" items={places(r).slice(0, 6)} total={t.visits} empty="No locations in this period." /></div>
   </>;
   if (page === "traffic") return <><Trend report={r} /><div className="cols two"><Bars title="Kinds of source" unit="Visits" items={kinds(r)} total={t.visits} empty="No visits in this period." /><Bars title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div><Bars title="All sources" unit="Visits" items={plain(r.sources)} total={t.visits} limit={15} empty="No visits in this period." /></>;

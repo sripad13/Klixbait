@@ -33,7 +33,7 @@ test("report counts visits, views, time, sources and the previous period", async
   add(db, { session_id: "s2", client_ts: NOW - 3 * DAY, country: "US" });
   add(db, { session_id: "old", client_ts: NOW - 9 * DAY });
   add(db, { session_id: "other", client_ts: NOW - HOUR, site_id: "site_b" });
-  const r = await report(DB, "site_a", 7, 0, NOW);
+  const r = await report(DB, ["site_a"], 7, 0, NOW);
   assert.deepEqual({ ...r.totals }, { visits: 2, views: 3, events: 1, seconds: 61 });
   assert.equal(r.previous.visits, 1);
   assert.deepEqual(r.sources.map(s => [s.name, s.kind, s.n]), [["Direct", "direct", 1], ["Google", "search", 1]]);
@@ -46,12 +46,12 @@ test("report counts visits, views, time, sources and the previous period", async
 test("days start at the viewer's midnight", async () => {
   const { db, d1: DB } = d1();
   add(db, { client_ts: Date.UTC(2026, 11, 26, 19) }); // 00:30 on the 27th in India
-  assert.equal((await report(DB, "site_a", 7, 330, NOW)).series.at(-1)!.visits, 1);
-  assert.equal((await report(DB, "site_a", 7, 0, NOW)).series.at(-1)!.visits, 0);
+  assert.equal((await report(DB, ["site_a"], 7, 330, NOW)).series.at(-1)!.visits, 1);
+  assert.equal((await report(DB, ["site_a"], 7, 0, NOW)).series.at(-1)!.visits, 0);
 });
 
 test("an empty site gives zeros, not an error", async () => {
-  const r = await report(d1().d1, "site_a", 30, 0, NOW);
+  const r = await report(d1().d1, ["site_a"], 30, 0, NOW);
   assert.deepEqual({ ...r.totals }, { visits: 0, views: 0, events: 0, seconds: null });
 });
 
@@ -60,7 +60,7 @@ test("live groups pages per visitor and hides the session id", async () => {
   add(db, { session_id: "secret", client_ts: NOW - 120_000, source: "ChatGPT", source_kind: "ai", city: "Delhi", country: "IN", lat: 28.6, lng: 77.2 });
   add(db, { session_id: "secret", client_ts: NOW - 60_000, path: "/b", city: "Delhi", country: "IN", lat: 28.6, lng: 77.2 });
   add(db, { session_id: "gone", client_ts: NOW - 11 * 60_000 });
-  const v = await live(DB, "site_a", NOW);
+  const v = await live(DB, ["site_a"], NOW);
   assert.equal(v.length, 1); assert.equal(v[0]!.source, "ChatGPT");
   assert.deepEqual(v[0]!.trail.map(t => t.path), ["/", "/b"]);
   assert.equal(JSON.stringify(v).includes("secret"), false);
@@ -111,4 +111,21 @@ test("the API is closed without a password set, a login or a genuine cookie", as
 
 test("too many sign-in attempts are refused", async () => {
   assert.equal((await login(PASSWORD, { LOGIN_LIMIT: { limit: async () => ({ success: false }) } })).status, 429);
+});
+
+test("a site's parts are reported inside it, with their address on each page", async () => {
+  const { db, d1: DB } = d1(); const GAMES = "https://games.a.example";
+  add(db, { session_id: "m", client_ts: NOW - 60_000 });
+  add(db, { session_id: "g", client_ts: NOW - 50_000, site_id: "site_g", origin: GAMES });
+  add(db, { session_id: "x", client_ts: NOW - 40_000, site_id: "site_b", origin: "https://b.example" });
+  const env = { DB, SITES: { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" }, site_b: "https://b.example" } };
+  const cookie = (await login(PASSWORD)).headers.get("set-cookie")!.split(";")[0]!;
+  const list = await (await call("/api/sites", { headers: { cookie } }, env)).json() as { id: string }[];
+  assert.deepEqual(list.map(s => s.id), ["site_a", "site_b"]);
+  const r = await report(DB, ["site_a", "site_g"], 7, 0, NOW);
+  assert.equal(r.totals.visits, 2);
+  assert.deepEqual(r.pages.map(p => p.name).sort(), ["/", "games.a.example/"]);
+  assert.deepEqual(r.entries.map(p => p.name).sort(), ["/", "games.a.example/"]);
+  assert.deepEqual(r.sites.map(p => [p.name, p.n]), [["a.example", 1], ["games.a.example", 1]]);
+  assert.deepEqual((await live(DB, ["site_a", "site_g"], NOW)).map(v => v.trail[0]!.path), ["games.a.example/", "/"]);
 });
