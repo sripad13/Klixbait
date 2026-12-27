@@ -1,0 +1,55 @@
+import type { LiveVisitor, Report, Totals } from "./types.ts";
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+export const RANGES = [1, 7, 30, 90];
+export const LIVE_MS = 10 * 60_000;
+
+/** `offset` is the viewer's UTC offset in minutes, so days start at their midnight. */
+export async function report(db: D1Database, site: string, days: number, offset: number, now: number): Promise<Report> {
+  const step = days === 1 ? HOUR : DAY, shift = offset * 60_000;
+  const last = Math.floor((now + shift) / step) * step - shift; const count = days === 1 ? 24 : days;
+  const from = last - (count - 1) * step, to = now, before = from - (now - from);
+  // One row per visit, taken from its first event: min() makes SQLite return that row's other columns.
+  const visits = `WITH v AS (SELECT session_id, min(client_ts) AS first, source, source_kind, campaign, path, country, device, browser FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 GROUP BY session_id) `;
+  const where = `FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3`;
+  const top = (column: string) => `${visits}SELECT ${column} AS name, count(*) AS n FROM v WHERE ${column} IS NOT NULL GROUP BY 1 ORDER BY n DESC, name LIMIT 50`;
+  const totals = `SELECT count(*) AS visits, coalesce(sum(p), 0) AS views, coalesce(sum(c), 0) AS events, avg(CASE WHEN p > 1 THEN span END) / 1000.0 AS seconds FROM (SELECT sum(event_type = 'pageview') AS p, sum(event_type = 'custom') AS c, max(client_ts) - min(client_ts) AS span ${where} GROUP BY session_id)`;
+  const run = (sql: string, a = from, b = to, ...more: unknown[]) => db.prepare(sql).bind(site, a, b, ...more);
+  const res = await db.batch<Record<string, unknown>>([
+    run(totals), run(totals, before, from - 1),
+    run(`SELECT CAST((received_at - ?2) / ?4 AS INTEGER) AS i, count(DISTINCT session_id) AS visits, sum(event_type = 'pageview') AS views ${where} GROUP BY 1`, from, to, step),
+    run(`${visits}SELECT coalesce(source, 'Direct') AS name, coalesce(source_kind, 'direct') AS kind, count(*) AS n FROM v GROUP BY 1, 2 ORDER BY n DESC, name LIMIT 50`),
+    run(top("campaign")),
+    run(`SELECT path AS name, count(*) AS n, count(DISTINCT session_id) AS visits ${where} AND event_type = 'pageview' GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),
+    run(top("path")),
+    run(`SELECT event_name AS name, count(*) AS n ${where} AND event_type = 'custom' GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),
+    run(top("country")), run(top("device")), run(top("browser")),
+  ]);
+  const rows = <T,>(i: number) => res[i]!.results as T[];
+  const found = new Map(rows<{ i: number; visits: number; views: number }>(2).map(r => [r.i, r]));
+  return {
+    from, to, step, totals: rows<Totals>(0)[0]!, previous: rows<Totals>(1)[0]!,
+    series: Array.from({ length: count }, (_, i) => ({ t: from + i * step, visits: found.get(i)?.visits ?? 0, views: found.get(i)?.views ?? 0 })),
+    sources: rows(3), campaigns: rows(4), pages: rows(5), entries: rows(6), events: rows(7), countries: rows(8), devices: rows(9), browsers: rows(10),
+  };
+}
+
+/** Everyone seen in the last 10 minutes. The id is a digest, so session ids stay on the server. */
+export async function live(db: D1Database, site: string, now: number): Promise<LiveVisitor[]> {
+  const { results } = await db.prepare(`SELECT session_id, received_at AS at, path, source, source_kind, device, country, city, lat, lng, tz FROM events
+    WHERE site_id = ?1 AND received_at > ?2 AND event_type = 'pageview' ORDER BY received_at DESC, client_ts DESC LIMIT 2000`).bind(site, now - LIVE_MS).all<Record<string, string | number | null>>();
+  const out = new Map<string, LiveVisitor>();
+  for (const r of results.reverse()) {
+    const key = r.session_id as string; let v = out.get(key);
+    if (!v) out.set(key, v = { id: "", city: null, cc: null, lat: null, lng: null, tz: null, source: "Direct", kind: "direct", device: String(r.device ?? "desktop"), trail: [] });
+    if (r.source && v.kind === "direct" && !v.trail.length) { v.source = r.source as string; v.kind = r.source_kind as string; }
+    v.city = r.city as string | null; v.cc = r.country as string | null; v.lat = r.lat as number | null; v.lng = r.lng as number | null; v.tz = r.tz as string | null;
+    v.trail.push({ path: r.path as string, at: r.at as number });
+  }
+  await Promise.all([...out].map(async ([key, v]) => { const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))); v.id = [...d.slice(0, 8)].map(b => b.toString(16).padStart(2, "0")).join(""); }));
+  return [...out.values()].reverse();
+}
+
+/** Daily: city-level location is only needed for the live map, so forget it after a day. */
+export async function forgetPlaces(db: D1Database, sites: string[], now: number): Promise<void> {
+  for (const site of sites) await db.prepare(`UPDATE events SET city = NULL, lat = NULL, lng = NULL, tz = NULL WHERE site_id = ?1 AND received_at < ?2 AND received_at > ?3 AND (city IS NOT NULL OR lat IS NOT NULL OR tz IS NOT NULL)`).bind(site, now - DAY, now - 8 * DAY).run();
+}

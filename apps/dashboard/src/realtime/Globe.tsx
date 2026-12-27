@@ -5,7 +5,8 @@ import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import world from "world-atlas/countries-110m.json";
 import { Avatar } from "./Avatar";
-import type { Visitor } from "./sample";
+import type { LiveVisitor } from "../data";
+export type Visitor = LiveVisitor & { place: string; lat: number; lng: number };
 
 const topo = world as unknown as Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
 const LAND = feature(topo, topo.objects.land);
@@ -39,7 +40,7 @@ function subsolar(ms: number): [number, number] {
 /** Groups by real distance, so groups change with zoom but never flicker while the globe turns. */
 function cluster(visitors: Visitor[], radius: number): Cluster[] {
   const places = new Map<string, Visitor[]>();
-  for (const v of visitors) { const k = v.city + v.cc; const p = places.get(k); if (p) p.push(v); else places.set(k, [v]); }
+  for (const v of visitors) { const k = v.place + v.cc; const p = places.get(k); if (p) p.push(v); else places.set(k, [v]); }
   const out: Cluster[] = [];
   for (const [key, vs] of [...places].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
     const at: [number, number] = [vs[0]!.lng, vs[0]!.lat];
@@ -188,7 +189,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
 
   const open = (c: Cluster) => {
     if (c.visitors.length === 1) return props.onSelect(c.visitors[0]!);
-    if (new Set(c.visitors.map(v => v.city + v.cc)).size === 1) { props.onPlace(c.visitors[0]!.city); flyTo({ lng: c.lng, lat: c.lat }); }
+    if (new Set(c.visitors.map(v => v.place + v.cc)).size === 1) { props.onPlace(c.visitors[0]!.place); flyTo({ lng: c.lng, lat: c.lat }); }
     else flyTo({ lng: c.lng, lat: c.lat, zoom: view.current.zoom * 2.4 });
     props.onTouch();
   };
@@ -199,7 +200,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       const fresh = props.now - face.trail[0]!.at < 4000;
       return <button key={c.key} className={"pin" + (face.id === props.selected ? " on" : "") + (fresh ? " fresh" : "")} style={{ visibility: "hidden" }}
         ref={el => { if (el) pins.current.set(c.key, el); else pins.current.delete(c.key); }}
-        onClick={() => open(c)} aria-label={n === 1 ? `Visitor in ${face.city}` : `${n} visitors around ${face.city}`}>
+        onClick={() => open(c)} aria-label={n === 1 ? `Visitor in ${face.place}` : `${n} visitors around ${face.place}`}>
         <Avatar id={face.id} />{n > 1 && <b>{n}</b>}
       </button>;
     })}

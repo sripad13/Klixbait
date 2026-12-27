@@ -2,8 +2,9 @@ import type { EventBatchMessage } from "./index.ts";
 
 const INSERT = `INSERT OR IGNORE INTO events
   (site_id, event_id, schema_version, event_type, event_name, session_id, client_ts, received_at,
-   url, path, page_title, referrer, origin, user_agent, properties)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+   url, path, page_title, referrer, origin, user_agent, properties,
+   source, source_kind, campaign, device, browser, country, city, lat, lng, tz)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /**
  * Queue consumer: one queue message holds one validated HTTP batch (1-20 events).
@@ -22,8 +23,10 @@ export async function consume(batch: MessageBatch<EventBatchMessage>, env: { DB:
     try {
       await env.DB.batch(events.map(e => stmt.bind(
         e.site, e.id, e.v, e.type, e.name, e.session, Math.round(e.ts), e.receivedAt,
-        e.url, e.path, e.title ?? null, e.referrer ?? null, e.origin, e.userAgent,
+        e.url, e.path, e.title ?? null, e.referrer ?? null, e.origin,
         e.properties ? JSON.stringify(e.properties) : null,
+        e.source ?? null, e.kind ?? null, e.campaign ?? null, e.device ?? null, e.browser ?? null,
+        e.country ?? null, e.city ?? null, e.lat ?? null, e.lng ?? null, e.tz ?? null,
       )));
       msg.ack();
     } catch (error) {

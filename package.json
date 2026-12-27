@@ -6,7 +6,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "dev:ingest": "pnpm --filter @klixbait/ingest dev"
+    "dev:ingest": "pnpm --filter @klixbait/ingest dev",
+    "build:site": "pnpm --filter @klixbait/dashboard build && pnpm --filter @klixbait/tracker build && cp packages/tracker/dist/klixbait.js apps/dashboard/dist/k.js"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

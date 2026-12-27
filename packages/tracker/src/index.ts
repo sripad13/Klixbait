@@ -103,8 +103,9 @@ export class Klixbait {
 declare global { interface Window { Klixbait?: typeof Klixbait; klixbait?: Klixbait } }
 if (typeof window !== "undefined") {
   const script = document.currentScript as HTMLScriptElement | null;
-  if (script?.dataset.site && script.dataset.endpoint) {
-    const instance = new Klixbait({ site: script.dataset.site, endpoint: script.dataset.endpoint, debug: script.dataset.debug === "true" });
+  const endpoint = script?.dataset.endpoint || (script?.src && new URL("/v1/collect", script.src).href);
+  if (script?.dataset.site && endpoint) {
+    const instance = new Klixbait({ site: script.dataset.site, endpoint, debug: script.dataset.debug === "true" });
     window.Klixbait = Klixbait; window.klixbait = instance;
   }
 }
