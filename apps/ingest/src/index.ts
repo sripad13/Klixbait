@@ -7,6 +7,7 @@ import { googleAddress, googlePerson, googleReady, boxFor, keepAccess, openBox, 
 import { forgetImport, importMonth, importState, importStories, withImport } from "./import.ts";
 import { appleAddress, applePerson, appleReady, go, redeem, ticket, usedTicket, type AppleEnv } from "./oauth.ts";
 import { addDevice, pushKeys, removeDevice, wake } from "./push.ts";
+import { keep } from "./keep.ts";
 import { stories } from "./stories.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
 import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./report.ts";
@@ -89,7 +90,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
     const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
     const everyone = await withPeople(all, now);
     if (!goodRange(days, offset, true)) return json({ error: "bad_range" }, 400);
-    const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => anyReport(everyone, ids, days, offset, now));
+    const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => keep(all.DB, ids, `report/${days}/${offset}`, periodStart(1, offset, now) - (days - 1) * 86_400_000, false, () => anyReport(everyone, ids, days, offset, now)));
     return found ? json({ ...found, site: new URL(originOf(everyone.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
   }
   if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
@@ -117,7 +118,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
     if (route === "DELETE /api/account") { await removeUser(env.DB, user); return json({ ok: true }, 200, { "set-cookie": clearCookie }); }
   } else {
     if (route === "GET /api/people") return json(await people(env.DB));
-    if (route === "DELETE /api/people") { await removeUser(env.DB, url.searchParams.get("id") || ""); return json({ ok: true }); }
+    if (route === "DELETE /api/people") { const who = url.searchParams.get("id"); if (who) await removeUser(env.DB, who); return json({ ok: true }); }
   }
   if (route === "GET /api/google/start") {
     if (!googleReady(env)) return go(url.origin + "/#search");
@@ -128,7 +129,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   if (route === "GET /api/push/latest") return json((await env.DB.prepare("SELECT id, title, detail, at FROM alerts WHERE site_id IN (SELECT value FROM json_each(?1)) AND at > ?2 AND at = (SELECT max(at) FROM alerts WHERE site_id IN (SELECT value FROM json_each(?1))) LIMIT 5").bind(JSON.stringify(Object.keys(env.SITES)), now - 2 * 3_600_000).all()).results);
   if (route === "POST /api/push" || route === "DELETE /api/push") {
     const endpoint = (await body() as { endpoint?: unknown } | null)?.endpoint;
-    if (request.method === "DELETE") { if (typeof endpoint === "string") await removeDevice(env.DB, endpoint); return json({ ok: true }); }
+    if (request.method === "DELETE") { if (typeof endpoint === "string") await removeDevice(env.DB, endpoint, user); return json({ ok: true }); }
     const made = await addDevice(env.DB, endpoint, now, user); if ("error" in made) return json(made, 400);
     // The first message proves the whole route works.
     return await wake(env.DB, now, endpoint as string) ? json(made) : json({ error: "push_failed" }, 502);
@@ -163,13 +164,14 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   }
   if (request.method === "GET" && ["report", "insights", "games", "goals", "page", "bots", "stories", "search"].includes(url.pathname.slice(5))) {
     if (!goodRange(days, offset, route === "GET /api/report")) return json({ error: "bad_range" }, 400);
-    if (route === "GET /api/report") return json(await anyReport(env, ids, days, offset, now));
-    const from = periodStart(days, offset, now);
-    if (route === "GET /api/insights") return json(await insights(env.DB, ids, from, now, offset));
+    // The browser asks past the kept copy when someone presses "Try again" or changed something.
+    const from = periodStart(days, offset, now), what = url.pathname.slice(5), kept = <T,>(make: () => Promise<T>) => days === 1 ? make() : keep(env.DB, ids, `${what}/${days}/${offset}`, from, (request.headers.get("cache-control") ?? "").includes("no-cache"), make);
+    if (route === "GET /api/report") return json(await kept(() => anyReport(env, ids, days, offset, now)));
+    if (route === "GET /api/insights") return json(await kept(() => insights(env.DB, ids, from, now, offset)));
     if (route === "GET /api/games") return json(await games(env.DB, ids, from, now));
     if (route === "GET /api/goals") return json((await goals(env.DB, ids, from, now)).map(g => ({ ...g, sources: markOwn(g.sources, rootOf(env.SITES, site)) })));
-    if (route === "GET /api/bots") return json(await bots(env.DB, ids, from, now));
-    if (route === "GET /api/stories") return json(await stories(env.DB, ids, from, now, offset));
+    if (route === "GET /api/bots") return json(await kept(() => bots(env.DB, ids, from, now)));
+    if (route === "GET /api/stories") return json(await kept(() => stories(env.DB, ids, from, now, offset)));
     if (route === "GET /api/search") return json(await searchWords(env, secret, ids.map(i => new URL(originOf(env.SITES[i]!)).hostname), days, now, user));
     const page = await onePage(env.DB, env.SITES, ids, url.searchParams.get("name") || "", from, now);
     return page ? json(page) : json({ error: "unknown_page" }, 404);
@@ -226,7 +228,7 @@ export default {
   async scheduled(event: ScheduledController, own: Env): Promise<void> {
     const { owners } = await userSites(own, event.scheduledTime), env = await withPeople(own, event.scheduledTime);
     // The clean-up comes first, so a failing check can never keep city data longer than promised.
-    if (new Date(event.scheduledTime).getUTCHours() === 3) await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
+    await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await settle(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await rollUp(env.DB, Object.keys(env.SITES), Number(env.TIME_OFFSET ?? 0), event.scheduledTime);
     const awake = new Set<string>();

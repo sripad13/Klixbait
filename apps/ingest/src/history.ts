@@ -45,14 +45,17 @@ const totalsOf = (rows: Omit<Row, "site_id" | "dim" | "name" | "kind">[], events
   return { ...(own < sum("visits") && { own }), visits: sum("visits"), views: sum("views"), bounces: sum("bounces"), events, seconds: timed ? sum("seconds") / timed : null };
 };
 const DAILY = `FROM daily WHERE ${SITES}`;
-async function totalsBetween(db: D1Database, sites: string[], from: string, to: string): Promise<Totals> {
-  const { results } = await db.prepare(`SELECT coalesce(sum(CASE WHEN kind = 'ga' THEN 0 ELSE visits END), 0) AS own, coalesce(sum(visits), 0) AS visits, coalesce(sum(views), 0) AS views, coalesce(sum(bounces), 0) AS bounces, coalesce(sum(seconds), 0) AS seconds, coalesce(sum(timed), 0) AS timed ${DAILY} AND dim = 'total' AND day >= ?2 AND day <= ?3`).bind(JSON.stringify(sites), from, to).all<Row>();
+/** `part`: how much of the last day to count, because today isn't over and must be compared with as much of its counterpart. */
+async function totalsBetween(db: D1Database, sites: string[], from: string, to: string, part: number): Promise<Totals> {
+  const { results } = await db.prepare(`SELECT ${["own", "visits", "views", "bounces", "seconds", "timed"].map(k => `CAST(round(coalesce(sum(${k === "own" ? "CASE WHEN kind = 'ga' THEN 0 ELSE visits END" : k} * CASE WHEN day = ?3 THEN ?4 ELSE 1 END), 0)) AS INTEGER) AS ${k}`)} ${DAILY} AND dim = 'total' AND day >= ?2 AND day <= ?3`).bind(JSON.stringify(sites), from, to, part).all<Row>();
   return totalsOf(results);
 }
 export const yearBefore = (day: string) => `${Number(day.slice(0, 4)) - 1}${day.slice(4) === "-02-29" ? "-02-28" : day.slice(4)}`;
+/** How much of the day that `now` falls on has passed, 0 to 1. */
+export const dayPart = (now: number, offset: number) => (now - dayStart(dayOf(now, offset), offset)) / DAY;
 /** The same days one year earlier, or nothing if there was no traffic then. */
 export async function lastYear(db: D1Database, sites: string[], from: number, to: number, offset: number): Promise<Totals | null> {
-  const t = await totalsBetween(db, sites, yearBefore(dayOf(from, offset)), yearBefore(dayOf(to, offset))); return t.visits ? t : null;
+  const t = await totalsBetween(db, sites, yearBefore(dayOf(from, offset)), yearBefore(dayOf(to, offset)), dayPart(to, offset)); return t.visits ? t : null;
 }
 
 /** The current month and the eleven before it, from the daily totals plus today's events. `hosts` names the extra sites. */
@@ -81,7 +84,7 @@ export async function yearReport(db: D1Database, sites: string[], hosts: Record<
   const totals = rows.filter(r => r.dim === "total"), events = list("event", "views");
   return {
     from: dayStart(from, offset), to: now, step: 30 * DAY, unit: "month", lastYear: null,
-    totals: totalsOf(totals, events.reduce((a, e) => a + e.n, 0)), previous: await totalsBetween(db, sites, yearBefore(from), yearBefore(today)),
+    totals: totalsOf(totals, events.reduce((a, e) => a + e.n, 0)), previous: await totalsBetween(db, sites, yearBefore(from), yearBefore(today), dayPart(now, offset)),
     series: months.map(k => ({ t: Date.parse(k + "-15T00:00:00Z"), ...month.get(k)! })),
     sources: list("source", "visits"), campaigns: list("campaign", "visits"), pages: list("page", "views", 1000), entries: list("entry", "visits"), exits: list("exit", "visits"), events,
     countries: list("country", "visits"), devices: list("device", "visits"), browsers: list("browser", "visits"), readers: list("reader", "visits"),

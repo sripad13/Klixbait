@@ -136,11 +136,10 @@ test("the new endpoints need a login; a share link does not", async () => {
   assert.equal((await call("/api/shared?days=7", { headers: { "x-share": made.key } })).status, 200);
   assert.equal((await call("/api/shared?days=7")).status, 404);
 });
-test("the hourly timer checks every hour and cleans up once a day", async () => {
+test("the hourly timer checks every hour and never keeps a city longer than a day", async () => {
   const { db, DB } = d1(), city = () => db.prepare("SELECT city FROM events WHERE event_id = 'old'").get()!.city;
-  add(db, { event_id: "old", at: NOW - 30 * HOUR, city: "Delhi" });
+  add(db, { event_id: "old", at: NOW - 19 * HOUR + 60_000, city: "Delhi" });
   for (let i = 0; i < 40; i++) add(db, { path: "/hot/", session_id: "h" + i, at: NOW + 5 * HOUR - 60_000 });
   const tick = (at: number) => worker.scheduled({ scheduledTime: at, cron: "41 * * * *" } as never, { DB, SITES } as never);
-  await tick(NOW + 5 * HOUR); assert.equal(city(), "Delhi"); assert.equal(db.prepare("SELECT count(*) AS n FROM alerts WHERE kind = 'rise'").get()!.n, 1);
-  await tick(NOW); assert.equal(city(), null);
+  await tick(NOW + 3 * HOUR); assert.equal(city(), "Delhi"); await tick(NOW + 5 * HOUR); assert.equal(city(), null); assert.equal(db.prepare("SELECT count(*) AS n FROM alerts WHERE kind = 'rise'").get()!.n, 1);
 });

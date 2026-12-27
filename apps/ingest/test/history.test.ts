@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
-import { addDays, addNote, dayOf, dayStart, lastYear, notes, rollUp, yearReport } from "../src/history.ts";
+import { addDays, addNote, dayOf, dayStart, lastYear, notes, rollUp, yearReport, dayPart } from "../src/history.ts";
 import { insights, onePage } from "../src/insights.ts";
 import { report } from "../src/report.ts";
 
@@ -58,7 +58,9 @@ test("yesterday is counted in the hour before it has been totalled", async () =>
 });
 test("the year and shorter periods compare with the same days a year earlier", async () => {
   const { db, DB } = d1(); day(db, "site_a", "2025-12-20", 40); day(db, "site_g", "2025-12-28", 5); day(db, "site_a", "2025-12-29", 1000); day(db, "site_a", "2024-12-31", 7);
-  assert.equal((await yearReport(DB, IDS, HOSTS, IST, NOW)).previous.visits, 45); assert.equal((await lastYear(DB, IDS, NOW - 10 * DAY, NOW, IST))!.visits, 45); assert.equal(await lastYear(DB, IDS, NOW - 700 * DAY, NOW - 690 * DAY, IST), null);
+  // Today isn't over, so only as much of the same day a year ago counts.
+  const part = Math.round(5 * dayPart(NOW, IST)); assert.ok(part > 0 && part < 5);
+  assert.equal((await yearReport(DB, IDS, HOSTS, IST, NOW)).previous.visits, 40 + part); assert.equal((await lastYear(DB, IDS, NOW - 10 * DAY, NOW, IST))!.visits, 40 + part); assert.equal(await lastYear(DB, IDS, NOW - 700 * DAY, NOW - 690 * DAY, IST), null);
 });
 test("an empty site has an empty year", async () => {
   const r = await yearReport(d1().DB, IDS, HOSTS, IST, NOW); assert.deepEqual([r.totals.visits, r.previous.visits, r.pages, r.sites], [0, 0, [], []]);

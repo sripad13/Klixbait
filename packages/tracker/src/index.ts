@@ -169,7 +169,7 @@ export class Klixbait {
       if (this.view.taps.length < MAX_TAPS) this.view.taps.push(spot);
       this.stuck(this.view, spot, e, at, link);
     }, { capture: true, passive: true });
-    try { new PerformanceObserver(list => { const last = list.getEntries().pop(); if (last) this.lcp = Math.round(last.startTime); }).observe({ type: "largest-contentful-paint", buffered: true }); } catch { /* not measured here */ }
+    try { new PerformanceObserver(list => { const last = list.getEntries().pop(); if (last && last.startTime <= 600_000) this.lcp = Math.round(last.startTime); }).observe({ type: "largest-contentful-paint", buffered: true }); } catch { /* not measured here */ }
   }
   /** Notices impatience: three quick taps on one spot, or a tap on something that looks like a button and changes nothing. */
   private stuck(view: Leave, spot: [number, number], e: MouseEvent, at: Element | null, link: HTMLAnchorElement | null): void {
@@ -181,7 +181,7 @@ export class Klixbait {
     if (leads || view.dead.length >= MAX_STUCK || !(link || at.closest("button, [role=button], [onclick]") || getComputedStyle(at).cursor === "pointer")) return;
     let answered = false; const yes = () => { answered = true; }, watch = new MutationObserver(yes), sound = ["scroll", "focusin", "play", "blur", "pagehide", "visibilitychange"], address = location.href;
     watch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true }); for (const s of sound) addEventListener(s, yes, true);
-    setTimeout(() => { watch.disconnect(); for (const s of sound) removeEventListener(s, yes, true); if (!answered && address === location.href) view.dead.push(spot); }, 800);
+    setTimeout(() => { watch.disconnect(); for (const s of sound) removeEventListener(s, yes, true); if (!answered && address === location.href && view.dead.length < MAX_STUCK) view.dead.push(spot); }, 800);
   }
   /** Reports the current page view as it stands. Safe to call twice: the server keeps one row per view. */
   private leave(): void {
@@ -231,7 +231,9 @@ if (typeof window !== "undefined") {
   if ((location.hash === "#kb-map" || window.name === "kb-map") && window.parent !== window && script?.src) {
     const s = document.createElement("script"); s.src = new URL("/heat.js", script.src).href; document.head.append(s);
   } else if (script?.dataset.site && endpoint) {
-    const instance = new Klixbait({ site: script.dataset.site, endpoint, debug: script.dataset.debug === "true" });
-    window.Klixbait = Klixbait; window.klixbait = instance;
+    const options = { site: script.dataset.site, endpoint, debug: script.dataset.debug === "true" };
+    const start = () => { window.Klixbait = Klixbait; window.klixbait = new Klixbait(options); };
+    // Chrome can open a page out of sight, just in case. It counts once someone really goes there.
+    if ((document as Document & { prerendering?: boolean }).prerendering) document.addEventListener("prerenderingchange", start, { once: true }); else start();
   }
 }
