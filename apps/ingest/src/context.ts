@@ -2,7 +2,8 @@
 export type Context = { device: string; browser: string; country?: string; city?: string; lat?: number; lng?: number; tz?: string };
 export type Source = { source?: string; kind?: "ai" | "search" | "social" | "referral" | "campaign"; campaign?: string };
 
-const BOT = /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|python-|curl\/|wget|monitor/i;
+// Cubot makes phones.
+const BOT = /(?<!cu)bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|python-|curl\/|wget|monitor/i;
 export const isBot = (ua: string) => !ua || BOT.test(ua);
 
 export function context(ua: string, cf?: Record<string, unknown>): Context {

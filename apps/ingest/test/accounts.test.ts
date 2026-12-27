@@ -57,6 +57,7 @@ test("an account sees its own site and nothing of anyone else's", async () => {
   const every = ["report", "insights", "games", "goals", "page", "bots", "stories", "search", "live", "alerts", "shares", "notes"];
   for (const p of every) for (const [c, s] of [[a, B], [b, A], [a, "site_a"], [a, "site_g"], [owner, A]] as const) assert.equal((await w.call(`/api/${p}?site=${s}&days=7&name=%2F`, c)).status, 404, p + " " + s);
   for (const p of ["goals", "notes", "shares"]) { assert.equal((await w.call(`/api/${p}?site=${B}`, a, "POST", { name: "x" })).status, 404); assert.equal((await w.call(`/api/${p}?site=${B}&id=1`, a, "DELETE")).status, 404); }
+  { const o = await w.owner(); w.db.exec("INSERT INTO push (endpoint, created, owner) VALUES ('x', 1, '')"); await w.call("/api/people", o, "DELETE"); assert.equal(w.db.prepare("SELECT count(*) AS n FROM push").get()!.n, 1, "no name, nobody removed"); }
   assert.equal((await w.call("/api/people", a)).status, 404); assert.equal((await w.call("/api/people?id=1", a, "DELETE")).status, 404);
   assert.deepEqual(((await w.call("/api/me", owner)).body.sites as { id: string }[]).map(s => s.id), ["site_a"]);
   const key = (await w.call(`/api/shares?site=${A}`, a, "POST", { name: "Sponsor" })).body.key as string, shared = await worker.fetch(new Request(HOME + "/api/shared?days=7", { headers: { "x-share": key } }), w.env); assert.equal((await shared.json() as { site: string }).site, "first.com");

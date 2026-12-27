@@ -22,7 +22,7 @@ export function useApi<T>(path: string, onError?: (code: string) => void) {
   const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path: "" }), [again, setAgain] = useState(0);
   useEffect(() => {
     let on = true;
-    (SAMPLE ? Promise.resolve(sampleData(path) as T) : api<T>(path)).then(data => { if (on) set({ path, data }); }, (e: ApiError) => { if (on) { set({ path, error: e.code }); onError?.(e.code); } });
+    (SAMPLE ? Promise.resolve(sampleData(path) as T) : api<T>(path, again ? { cache: "reload" } : undefined)).then(data => { if (on) set({ path, data }); }, (e: ApiError) => { if (on) { set({ path, error: e.code }); onError?.(e.code); } });
     return () => { on = false; };
   }, [path, again]);
   const mine = state.path === path;
@@ -35,9 +35,10 @@ export function useReport(site: string, days: number, onError: (code: string) =>
   const key = site + days;
   useEffect(() => {
     let live = true;
-    const load = () => (SAMPLE ? Promise.resolve(sampleReport(days)) : api<Report>("report?" + query(site, days)))
+    const load = (fresh = false) => (SAMPLE ? Promise.resolve(sampleReport(days)) : api<Report>("report?" + query(site, days), fresh ? { cache: "reload" } : undefined))
       .then(report => { if (live) set({ key, report }); }, (e: ApiError) => { if (live) { set(old => old.key === key && old.report ? old : { key, error: e.code }); onError(e.code); } });
-    void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 120_000);
+    // Longer periods hardly move in two minutes, and each load reads the whole period.
+    void load(again > 0); const t = setInterval(() => { if (!document.hidden) void load(); }, days === 1 ? 120_000 : 900_000);
     return () => { live = false; clearInterval(t); };
   }, [key, again]);
   return { report: state.key === key ? state.report : undefined, stale: state.report, error: state.key === key ? state.error : undefined, retry: useCallback(() => setAgain(n => n + 1), []) };

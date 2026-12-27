@@ -65,8 +65,10 @@ export async function live(db: D1Database, sites: string[], now: number): Promis
   return [...out.values()].reverse();
 }
 
-/** Daily: city-level location is only needed for the live map, so forget it after a day. Reading details go after 90. */
+/** Hourly, because the front page promises that a city is kept for 24 hours. Reading details go after 90 days. */
 export async function forgetPlaces(db: D1Database, sites: string[], now: number): Promise<void> {
-  for (const site of sites) await db.prepare(`UPDATE events SET city = NULL, lat = NULL, lng = NULL, tz = NULL WHERE site_id = ?1 AND received_at < ?2 AND received_at > ?3 AND (city IS NOT NULL OR lat IS NOT NULL OR tz IS NOT NULL)`).bind(site, now - DAY, now - 8 * DAY).run();
-  for (const table of ["leaves", "alerts"]) await db.prepare(`DELETE FROM ${table} WHERE at < ?1`).bind(now - 91 * DAY).run();
+  // Once a day it looks further back, in case the timer missed some hours.
+  const nightly = new Date(now).getUTCHours() === 3;
+  for (const site of sites) await db.prepare(`UPDATE events SET city = NULL, lat = NULL, lng = NULL, tz = NULL WHERE site_id = ?1 AND received_at < ?2 AND received_at > ?3 AND (city IS NOT NULL OR lat IS NOT NULL OR tz IS NOT NULL)`).bind(site, now - DAY + HOUR, now - (nightly ? 8 : 2) * DAY).run();
+  if (nightly) for (const table of ["leaves", "alerts"]) await db.prepare(`DELETE FROM ${table} WHERE at < ?1`).bind(now - 91 * DAY).run();
 }

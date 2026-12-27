@@ -51,3 +51,5 @@ After sign-in the API works with a copy of `SITES` that holds only that account'
 Nothing to set up. The Worker makes its own signing key on first use and keeps it in `settings`; deleting it silences every device. Pushes carry no content.
 
 Never put tokens or secrets in Git.
+
+Database allowance: with 300 events a day and 90 days of data, opening the overview reads about 1.1 million rows (measured with D1's local engine). The free plan stops all queries, counting included, after 5 million a day. Reports of 7 days and more are kept for 15 minutes to stay under it; move to Workers Paid before traffic grows.

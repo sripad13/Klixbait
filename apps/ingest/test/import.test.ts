@@ -43,6 +43,12 @@ test("imported days stop where Kliqbaits' own begin, and a second import changes
   const day = await report(DB, IDS, 1, IST, NOW); assert.equal(await withImport(DB, IDS, HOSTS, day, 1, IST), day, "hours have no imported part");
   const y = await yearReport(DB, IDS, HOSTS, IST, NOW); assert.deepEqual([y.totals.visits, y.totals.own, y.totals.bounces], [31, 1, 1]); assert.equal(y.series[11]!.visits, 31);
 });
+test("the period before is as long as this one, though today isn't over", async () => {
+  const { db, DB } = d1(); add(db, {}); db.exec("INSERT INTO settings VALUES ('history:site_a', '{\"from\":\"2026-12-01\",\"to\":\"2026-12-26\"}')");
+  for (let d = 1; d <= 26; d++) db.exec(`INSERT INTO daily (site_id, dim, day, name, kind, visits, views, bounces, seconds, timed) VALUES ('site_a', 'total', '2026-12-${String(d).padStart(2, "0")}', '', 'ga', 100, 200, 0, 0, 0)`);
+  // 17:30 in India: 73% of the day.
+  assert.equal((await withImport(DB, IDS, HOSTS, await report(DB, IDS, 7, IST, NOW), 7, IST)).previous.visits, 673);
+});
 test("days Kliqbaits counted stay its own after their raw visits are gone", async () => {
   const { db, DB } = d1(); add(db, {}); db.exec("INSERT INTO daily (site_id, dim, day, name, kind, visits, views, bounces, seconds, timed) VALUES ('site_a', 'total', '2026-12-26', '', '', 7, 9, 1, 0, 0)");
   await google(december, () => importMonth({ DB }, "t", "site_a", SITE, "properties/1", "2026-12", IST, NOW)); assert.deepEqual(db.prepare("SELECT day, visits FROM daily WHERE dim = 'total' ORDER BY day").all().map(r => [r.day, r.visits]), [["2026-12-25", 10], ["2026-12-26", 7]]);

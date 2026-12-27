@@ -24,7 +24,7 @@ export async function addDevice(db: D1Database, endpoint: unknown, now: number, 
   await db.prepare("INSERT INTO push (endpoint, created, owner) SELECT ?1, ?2, ?4 WHERE (SELECT count(*) FROM push WHERE owner = ?4) < ?3 ON CONFLICT (endpoint) DO UPDATE SET owner = ?4").bind(endpoint, now, MAX_DEVICES, owner).run();
   return (await db.prepare("SELECT 1 FROM push WHERE endpoint = ? AND owner = ?").bind(endpoint, owner).all()).results.length ? { ok: true } : { error: "too_many_devices" };
 }
-export async function removeDevice(db: D1Database, endpoint: string): Promise<void> { await db.prepare("DELETE FROM push WHERE endpoint = ?").bind(endpoint).run(); }
+export async function removeDevice(db: D1Database, endpoint: string, owner?: string): Promise<void> { await db.prepare("DELETE FROM push WHERE endpoint = ?1 AND (?2 IS NULL OR owner = ?2)").bind(endpoint, owner ?? null).run(); }
 
 export async function token(keys: Keys, audience: string, now: number): Promise<string> {
   return es256(await crypto.subtle.importKey("jwk", keys.private, SIGN, false, ["sign"]), { aud: audience, exp: Math.floor(now / 1000) + 12 * 3600, sub: "https://kliqbaits.falsewinger.com" });

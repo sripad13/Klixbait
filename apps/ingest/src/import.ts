@@ -1,7 +1,7 @@
 // History from Google Analytics: only for days before Kliqbaits counted its first visit, so nothing is ever counted twice.
 import { sourceName } from "./context.ts";
 import { googleReady, openBox, type GoogleEnv } from "./google.ts";
-import { addDays, dayOf, yearBefore } from "./history.ts";
+import { addDays, dayOf, dayPart, yearBefore } from "./history.ts";
 import { originOf, type Site } from "./index.ts";
 import type { Count, ImportState, Report, Totals } from "./types.ts";
 const ADMIN = "https://analyticsadmin.googleapis.com/v1beta", DATA = "https://analyticsdata.googleapis.com/v1beta", DAY = 86_400_000, HOUR = 3_600_000;
@@ -20,7 +20,7 @@ const onHost = (host: string) => ({ filter: { fieldName: "hostName", inListFilte
 const day = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 /** Kliqbaits' own first day for a site. That day and everything after it is never touched. Events go after 90 days, so the daily totals are asked too. */
 async function firstDay(db: D1Database, site: string, offset: number, now: number): Promise<string> {
-  const r = (await db.prepare("SELECT (SELECT min(received_at) FROM events WHERE site_id = ?1) AS at, (SELECT min(day) FROM daily WHERE site_id = ?1 AND dim = 'total' AND kind = '') AS day").bind(site).all<{ at: number | null; day: string | null }>()).results[0], first = dayOf(r?.at ?? now, offset);
+  const r = (await db.prepare("SELECT (SELECT min(received_at) FROM events WHERE site_id = ?1) AS at, (SELECT min(day) FROM daily WHERE site_id = ?1 AND dim = 'total' AND kind = '' AND visits > 0) AS day").bind(site).all<{ at: number | null; day: string | null }>()).results[0], first = dayOf(r?.at ?? now, offset);
   return r?.day && r.day < first ? r.day : first;
 }
 type Done = { from: string; to: string };
@@ -142,6 +142,8 @@ export async function withImport(db: D1Database, ids: string[], hosts: Record<st
   if (r.unit === "month") return { ...r, imported, since, previous: fair(r.previous) }; if (to < before) return r;
   const { results } = await db.prepare("SELECT site_id, dim, day, name, kind, visits, views FROM daily WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 AND day <= ?3 AND (day >= ?4 OR dim = 'total')").bind(JSON.stringify(ids), before, to, from).all<Entry & { site_id: string }>();
   const rows = results.filter(e => e.day <= (had.get(e.site_id)?.to ?? "")), now = rows.filter(e => e.day >= from), add = (t: Totals, list: Entry[]): Totals => ({ ...t, own: t.visits, visits: t.visits + list.reduce((a, e) => a + e.visits, 0), views: t.views + list.reduce((a, e) => a + e.views, 0) });
+  // Today isn't over, so the period before starts equally late on its first day.
+  const share = dayPart(r.to, offset), earlier = rows.filter(e => e.day < from && e.dim === "total").map(e => e.day === before ? { ...e, visits: Math.round(e.visits * share), views: Math.round(e.views * share) } : e);
   const totals = now.filter(e => e.dim === "total"), merge = <T extends Count>(list: T[], dim: string, limit = 50, by: "visits" | "views" = "visits"): T[] => {
     const out = new Map(list.map(x => [(x.kind ?? "") + " " + x.name, { ...x } as T & { visits?: number }]));
     for (const e of now) if (e.dim === dim) { const name = (dim === "page" || dim === "entry") && e.site_id !== ids[0] ? hosts[e.site_id] + e.name : e.name, key = e.kind + " " + name, x = out.get(key); if (x) { x.n += e[by]; if (dim === "page") x.visits! += e.visits; } else out.set(key, { name, n: e[by], ...(e.kind && { kind: e.kind }), ...(dim === "page" && { visits: e.visits }) } as unknown as T & { visits?: number }); }
@@ -149,6 +151,6 @@ export async function withImport(db: D1Database, ids: string[], hosts: Record<st
   };
   const per = new Map<string, { visits: number; views: number }>(); for (const e of totals) { const d = per.get(e.day) ?? { visits: 0, views: 0 }; per.set(e.day, { visits: d.visits + e.visits, views: d.views + e.views }); }
   const sites = new Map(r.sites.map(s => [s.name, s.n])); for (const e of totals) sites.set(hosts[e.site_id]!, (sites.get(hosts[e.site_id]!) ?? 0) + e.visits);
-  return { ...r, imported, since, totals: add(r.totals, totals), previous: fair(add(r.previous, rows.filter(e => e.day < from && e.dim === "total"))), series: r.series.map(p => { const d = per.get(dayOf(p.t, offset)); return d ? { t: p.t, visits: p.visits + d.visits, views: p.views + d.views } : p; }),
+  return { ...r, imported, since, totals: add(r.totals, totals), previous: fair(add(r.previous, earlier)), series: r.series.map(p => { const d = per.get(dayOf(p.t, offset)); return d ? { t: p.t, visits: p.visits + d.visits, views: p.views + d.views } : p; }),
     sources: merge(r.sources, "source"), campaigns: merge(r.campaigns, "campaign"), pages: merge(r.pages, "page", 1000, "views"), entries: merge(r.entries, "entry"), countries: merge(r.countries, "country"), devices: merge(r.devices, "device"), browsers: merge(r.browsers, "browser"), sites: [...sites].map(([name, n]) => ({ name, n })).filter(s => s.n).sort((a, b) => b.n - a.n) };
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
-import { context, sourceOf } from "../src/context.ts";
+import { context, sourceOf, isBot } from "../src/context.ts";
 import { forgetPlaces, live, markOwn, report } from "../src/report.ts";
 
 const SITE = "https://a.example", PASSWORD = "correct horse battery";
@@ -76,6 +76,9 @@ test("city-level location is forgotten after a day, country is kept", async () =
   assert.equal(row("new").city, "Pune");
 });
 
+test("a phone called Cubot is a phone", () => {
+  assert.equal(isBot("Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 21) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36"), false); assert.equal(isBot("Mozilla/5.0 (compatible; Googlebot/2.1)"), true); assert.equal(isBot("bot"), true);
+});
 test("sources and devices are recognised", () => {
   const s = (ref?: string, q = "") => { const r = sourceOf(SITE + "/" + q, ref, SITE); return [r.source, r.kind]; };
   assert.deepEqual(s("https://www.google.co.in/"), ["Google", "search"]);
