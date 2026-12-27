@@ -94,7 +94,7 @@ export class Klixbait {
     if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
     if (this.view) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
     this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [] };
-    this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); requestAnimationFrame(() => this.depth());
+    this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
     this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: pageInfo() });
   }
   private watchNavigation(): void {
@@ -108,8 +108,9 @@ export class Klixbait {
   private height(): number { return Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0, 1); }
   private depth(): void { if (this.view) this.view.scroll = Math.max(this.view.scroll, Math.min(100, Math.round((scrollY + innerHeight) / this.height() * 100))); }
   private watchReading(): void {
+    // A timer, not an animation frame: browsers pause those in windows that are covered.
     let waiting = false;
-    addEventListener("scroll", () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; this.depth(); }); } }, { passive: true });
+    addEventListener("scroll", () => { if (!waiting) { waiting = true; setTimeout(() => { waiting = false; this.depth(); }, 100); } }, { passive: true });
     // Phones often close a page without "pagehide", so hiding it counts as leaving; coming back updates the same row.
     document.addEventListener("visibilitychange", () => { if (document.hidden) { this.leave(); void this.flush(true); } else this.shownAt = Date.now(); });
     addEventListener("click", e => {
