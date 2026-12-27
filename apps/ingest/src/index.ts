@@ -12,7 +12,7 @@ import { forgetPlaces, live, markOwn, periodStart, RANGES, report } from "./repo
 import { addNote, lastYear, notes, rollUp, yearReport } from "./history.ts";
 import type { Report } from "./types.ts";
 import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
-export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
+export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_LOGIN?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
@@ -57,6 +57,8 @@ function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]):
   }
   return true;
 }
+/** Signing in with Google has its own switch, so it can be off while the search words keep their connection. */
+const googleLogin = (env: Env) => env.GOOGLE_LOGIN === "on" && googleReady(env);
 const MAX_BODY = 4000, YEAR = 365;
 /** Up to 90 days come straight from the events; the year comes from the daily totals. */
 async function anyReport(env: Env, ids: string[], days: number, offset: number, now: number): Promise<Report> {
@@ -70,7 +72,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
   if (!ready(secret)) return json({ error: "not_configured" }, 503);
   const body = async () => { const raw = await request.text(); try { return raw.length <= MAX_BODY ? JSON.parse(raw) as unknown : null; } catch { return null; } };
   const welcome = async (user: string) => json({ ok: true }, 200, { "set-cookie": await sessionCookie(secret, now, user) });
-  if (route === "GET /api/start") return json({ google: googleReady(all), apple: appleReady(all), left: await placesLeft(all.DB) });
+  if (route === "GET /api/start") return json({ google: googleLogin(all), apple: appleReady(all), left: await placesLeft(all.DB) });
   if (route === "POST /api/login" || route === "POST /api/signin" || route === "POST /api/signup") {
     if (all.LOGIN_LIMIT && !(await all.LOGIN_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "unknown" })).success) return json({ error: "too_many" }, 429);
     const given = await body();
@@ -89,14 +91,14 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
     return found ? json({ ...found, site: new URL(originOf(everyone.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
   }
   if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
-    const google = url.pathname.includes("google"); if (!(google ? googleReady(all) : appleReady(all))) return go(url.origin + "/#login");
+    const google = url.pathname.includes("google"); if (!(google ? googleLogin(all) : appleReady(all))) return go(url.origin + "/#login");
     const t = await ticket(secret, "login", now); return go(google ? googleAddress(all, url.origin, t.state, false) : appleAddress(all, url.origin, t.state), t.cookie);
   }
   if (route === "GET /api/google/callback" || route === "POST /api/apple/callback") {
     const google = url.pathname.includes("google"), form = google ? url.searchParams : new URLSearchParams((await request.text()).slice(0, 8000)), code = form.get("code"), why = await redeem(secret, form.get("state"), request.headers.get("cookie"), now), home = (hash: string, ...c: string[]) => go(url.origin + "/#" + hash, usedTicket, ...c);
     // "search" or "search-<account>": whose Search Console was asked for is part of the signed ticket.
     if (google && why?.startsWith("search")) { if (code) await keepSearch(all, secret, url.origin, code, why.slice(7)); return home("search"); }
-    if (why !== "login" || !code) return home("login=cancelled");
+    if (why !== "login" || !code || (google && !googleLogin(all))) return home("login=cancelled");
     const who = google ? await googlePerson(all, url.origin, code, now) : await applePerson(all, url.origin, code, now); if (!who) return home("login=cancelled");
     if (who.verified && all.OWNER_EMAIL && who.email === all.OWNER_EMAIL.trim().toLowerCase()) return home("overview", await sessionCookie(secret, now));
     const made = await enter(all.DB, who, now); return "error" in made ? home("login=" + made.error) : home("overview", await sessionCookie(secret, now, made.user));
