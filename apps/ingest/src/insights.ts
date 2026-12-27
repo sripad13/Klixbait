@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 const runner = (db: D1Database, sites: string[], from: number, to: number) => (sql: string, ...more: unknown[]) => db.prepare(sql).bind(JSON.stringify(sites), from, to, ...more);
 
 /** How pages are read: depth, time and speed per page, the same per author and section, and links that lead nowhere. */
-export async function insights(db: D1Database, sites: string[], from: number, to: number): Promise<Insights> {
+export async function insights(db: D1Database, sites: string[], from: number, to: number, offset = 0): Promise<Insights> {
   const run = runner(db, sites, from, to);
   const group = (key: string) => `WITH p AS (SELECT site_id, path, max(json_extract(properties, '$.${key}')) AS name, count(*) AS n, count(DISTINCT session_id) AS visits ${VIEWS} AND event_type = 'pageview' GROUP BY 1, 2 HAVING name IS NOT NULL),
     l AS (SELECT site_id, path, count(*) AS c, sum(scroll) AS scroll, sum(scroll >= 75) AS most, sum(seconds) AS seconds ${LEFT} GROUP BY 1, 2)
@@ -19,9 +19,17 @@ export async function insights(db: D1Database, sites: string[], from: number, to
       SELECT name, count(*) AS n, avg(scroll) AS scroll, avg(scroll >= 75) AS most, avg(seconds) AS seconds, max(timed) AS timed, max(CASE WHEN i = (timed * 3 + 3) / 4 THEN lcp END) AS lcp FROM l GROUP BY name ORDER BY n DESC LIMIT 1000`),
     run(`WITH l AS (SELECT lcp, row_number() OVER (ORDER BY lcp) AS i, count(*) OVER () AS timed ${LEFT} AND lcp IS NOT NULL) SELECT max(timed) AS timed, max(CASE WHEN i = (timed * 3 + 3) / 4 THEN lcp END) AS lcp FROM l`),
     run(group("author")), run(group("section")),
+    // Age when read, not today: a story read on its first day stays "first day". ?4 turns the time of reading into the owner's date.
+    run(`WITH a AS (SELECT site_id, path, max(json_extract(properties, '$.published')) AS born ${VIEWS} AND event_type = 'pageview' GROUP BY 1, 2 HAVING born IS NOT NULL),
+      p AS (SELECT e.site_id, e.path, e.session_id, julianday(date((e.received_at + ?4) / 1000, 'unixepoch')) - julianday(born) AS age FROM (SELECT site_id, path, session_id, received_at ${VIEWS} AND event_type = 'pageview') e JOIN a USING (site_id, path)),
+      l AS (SELECT l.scroll, l.seconds, julianday(date((l.at + ?4) / 1000, 'unixepoch')) - julianday(born) AS age FROM (SELECT site_id, path, scroll, seconds, at ${LEFT}) l JOIN a USING (site_id, path)),
+      g(i, name, low, high) AS (VALUES (0, 'First day', -9, 1), (1, 'First week', 1, 7), (2, 'First month', 7, 30), (3, 'First year', 30, 365), (4, 'Older', 365, 99999))
+      SELECT name, (SELECT count(*) FROM (SELECT DISTINCT site_id, path FROM p WHERE age >= low AND age < high)) AS pages, (SELECT count(*) FROM p WHERE age >= low AND age < high) AS n, (SELECT count(DISTINCT session_id) FROM p WHERE age >= low AND age < high) AS visits,
+      (SELECT avg(scroll) FROM l WHERE age >= low AND age < high) AS scroll, (SELECT avg(scroll >= 75) FROM l WHERE age >= low AND age < high) AS most, (SELECT avg(seconds) FROM l WHERE age >= low AND age < high) AS seconds FROM g ORDER BY i`, offset * 60_000),
+    run(`SELECT * FROM (SELECT ${PAGE} AS name, coalesce(sum(json_array_length(rage)), 0) AS rage, coalesce(sum(json_array_length(dead)), 0) AS dead, count(*) AS views ${LEFT} GROUP BY 1) WHERE rage + dead > 0 ORDER BY rage + dead DESC, name LIMIT 100`),
     run(`SELECT ${PAGE} AS name, count(*) AS n, max(received_at) AS at, max(replace(referrer, 'https://', '')) AS source ${VIEWS} AND event_type = 'pageview' AND json_extract(properties, '$.missing') = 1 GROUP BY 1 ORDER BY n DESC, name LIMIT 100`),
   ]);
-  return { pages: res[0]!.results, speed: res[1]!.results[0]!, authors: res[2]!.results, sections: res[3]!.results, missing: res[4]!.results } as unknown as Insights;
+  return { pages: res[0]!.results, speed: res[1]!.results[0]!, authors: res[2]!.results, sections: res[3]!.results, ages: res[4]!.results.filter(a => a.n), stuck: res[5]!.results, missing: res[6]!.results } as unknown as Insights;
 }
 
 /** A game is the page its events come from. A replay is a second start of the same game in one visit. */
@@ -64,14 +72,14 @@ export async function addShare(db: D1Database, site: string, body: unknown, now:
   const key = randomId(16); await db.prepare("INSERT INTO shares (digest, site_id, name, created) VALUES (?, ?, ?, ?)").bind(await digest(key), site, name, now).run();
   return { key };
 }
-export async function sharedReport(db: D1Database, key: string, partsOf: (id: string) => string[], days: number, offset: number, now: number): Promise<Shared | undefined> {
+export async function sharedReport(db: D1Database, key: string, partsOf: (id: string) => string[], make: (sites: string[]) => Promise<Report>): Promise<Shared | undefined> {
   if (!/^[0-9a-f]{32}$/.test(key)) return undefined;
   const { results } = await db.prepare("SELECT site_id, name FROM shares WHERE digest = ?").bind(await digest(key)).all<{ site_id: string; name: string }>();
   const share = results[0], sites = share ? partsOf(share.site_id) : []; if (!share || !sites.length) return undefined;
-  const r = await report(db, sites, days, offset, now);
+  const r = await make(sites);
   // Private game rooms are open to anyone who has their address, so it stays out of a report others can read.
   const open = <T extends { name: string }>(l: T[]) => l.filter(p => !/\/room-/i.test(p.name)).slice(0, 20);
-  return { site: share.site_id, name: share.name, report: { ...r, pages: open(r.pages), entries: open(r.entries), events: [], campaigns: [] } satisfies Report };
+  return { site: share.site_id, name: share.name, report: { ...r, pages: open(r.pages), entries: open(r.entries), exits: open(r.exits), events: [], campaigns: [] } satisfies Report };
 }
 
 const MAX_TAPS = 6000;
@@ -85,7 +93,7 @@ export async function onePage(db: D1Database, all: Record<string, Site>, sites: 
   const res = await db.batch<Row>([
     at("SELECT count(*) AS views, count(DISTINCT session_id) AS visits, max(page_title) AS title FROM events WHERE site_id = ?1 AND path = ?4 AND received_at >= ?2 AND received_at <= ?3 AND event_type = 'pageview'"),
     at(`SELECT device, scroll, count(*) AS n, sum(seconds) AS seconds ${mine} GROUP BY 1, 2`),
-    at(`SELECT device, taps ${mine} AND taps IS NOT NULL ORDER BY at DESC LIMIT 2000`),
+    at(`SELECT device, taps, rage, dead ${mine} AND (taps IS NOT NULL OR rage IS NOT NULL OR dead IS NOT NULL) ORDER BY at DESC LIMIT 2000`),
     at(`${steps}SELECT before AS name, count(*) AS n FROM s WHERE path = ?4 AND before IS NOT ?4 GROUP BY 1 ORDER BY n DESC, name LIMIT 12`),
     at(`${steps}SELECT after AS name, count(*) AS n FROM s WHERE path = ?4 AND after IS NOT ?4 GROUP BY 1 ORDER BY n DESC, name LIMIT 12`),
     at(`SELECT next AS name, count(*) AS n ${mine} AND next IS NOT NULL GROUP BY 1 ORDER BY n DESC LIMIT 12`),
@@ -98,9 +106,9 @@ export async function onePage(db: D1Database, all: Record<string, Site>, sites: 
     const mineOnly = <T extends { device: string }>(l: T[]) => l.filter(r => (r.device === "mobile") === small);
     const depth = mineOnly(rows<{ device: string; scroll: number; n: number; seconds: number }>(1)), n = depth.reduce((a, r) => a + r.n, 0);
     const reach = Array.from({ length: 101 }, (_, p) => n ? Math.round(depth.reduce((a, r) => a + (r.scroll >= p ? r.n : 0), 0) / n * 1000) / 10 : 0);
-    const taps: [number, number][] = [];
-    for (const r of mineOnly(rows<{ device: string; taps: string }>(2))) { if (taps.length >= MAX_TAPS) break; taps.push(...JSON.parse(r.taps) as [number, number][]); }
-    return { n, reach, taps: taps.slice(0, MAX_TAPS), seconds: n ? depth.reduce((a, r) => a + r.seconds, 0) / n : null };
+    const tapped = mineOnly(rows<{ device: string; taps: string | null; rage: string | null; dead: string | null }>(2));
+    const all = (key: "taps" | "rage" | "dead") => { const out: [number, number][] = []; for (const r of tapped) { if (out.length >= MAX_TAPS) break; if (r[key]) out.push(...JSON.parse(r[key]) as [number, number][]); } return out.slice(0, MAX_TAPS); };
+    return { n, reach, taps: all("taps"), rage: all("rage"), dead: all("dead"), seconds: n ? depth.reduce((a, r) => a + r.seconds, 0) / n : null };
   };
   const steps2 = (i: number) => rows<{ name: string | null; n: number }>(i).map(r => ({ name: full(r.name), n: r.n }));
   return { name, url: originOf(all[site]!) + path, title: seen.title, views: seen.views, visits: seen.visits, phone: device(true), wide: device(false), before: steps2(3), after: steps2(4), out: rows<{ name: string; n: number }>(5) };

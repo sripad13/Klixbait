@@ -2,8 +2,8 @@
 import { region } from "./region";
 export type KlixbaitOptions = { site: string; endpoint: string; debug?: boolean };
 /** What one page view was like, sent when it ends. It carries no session id. */
-type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; next?: string };
-const MAX_TAPS = 40;
+type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; next?: string };
+const MAX_TAPS = 40, MAX_STUCK = 10;
 type EventPayload = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean> };
 const SESSION_KEY = "__klixbait_session";
 const SESSION_TTL = 30 * 60 * 1000;
@@ -64,6 +64,8 @@ function pageInfo(): Record<string, string | boolean> | undefined {
   const meta = (q: string) => document.querySelector(q)?.getAttribute("content")?.trim().slice(0, 80);
   const out: Record<string, string | boolean> = {}, author = meta('meta[name="author"]') || byline(), section = meta('meta[property="article:section"]');
   if (author) out.author = author; if (section) out.section = section;
+  const published = document.querySelector('meta[property="article:published_time"]')?.getAttribute("content")?.slice(0, 10);
+  if (published && /^\d{4}-\d\d-\d\d$/.test(published)) out.published = published;
   if (gone()) out.missing = true;
   return Object.keys(out).length ? out : undefined;
 }
@@ -74,7 +76,7 @@ function gone(): boolean {
   return !found && (nav?.responseStatus === 404 || !!document.body?.classList.contains("error404"));
 }
 export class Klixbait {
-  private view?: Leave; private sent = ""; private shownAt = 0; private shown = 0; private playing = false; private lcp?: number;
+  private view?: Leave; private sent = ""; private shownAt = 0; private shown = 0; private playing = false; private near: { t: number; x: number; y: number }[] = []; private lcp?: number;
   private readonly site: string; private readonly endpoint: string; private readonly debug: boolean;
   private readonly session: string; private queue: EventPayload[] = []; private flushTimer?: number; private lastUrl = "";
   constructor(options: KlixbaitOptions) {
@@ -94,7 +96,7 @@ export class Klixbait {
     const url = cleanUrl(location.href, true);
     if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
     const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
-    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [] };
+    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [], rage: [], dead: [] }; this.near = [];
     this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
     this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: first ? pageInfo() : undefined });
   }
@@ -122,11 +124,26 @@ export class Klixbait {
       const at = e.target as Element | null, link = at?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!this.view || !e.isTrusted) return;
       if (link && /^https?:$/.test(link.protocol) && link.host !== location.host) this.view.next = cleanUrl(link.href, false);
-      if (this.playing || this.view.taps.length >= MAX_TAPS || at?.closest?.("canvas, [data-kb-ignore]")) return;
+      if (this.playing || at?.closest?.("canvas, [data-kb-ignore]")) return;
       const { top, height } = region(), y = Math.round((e.pageY - top) / height * 10000);
-      if (y >= 0 && y <= 10000) this.view.taps.push([Math.round(e.clientX - document.documentElement.clientWidth / 2), y]);
+      if (y < 0 || y > 10000) return;
+      const spot: [number, number] = [Math.round(e.clientX - document.documentElement.clientWidth / 2), y];
+      if (this.view.taps.length < MAX_TAPS) this.view.taps.push(spot);
+      this.stuck(this.view, spot, e, at, link);
     }, { capture: true, passive: true });
     try { new PerformanceObserver(list => { const last = list.getEntries().pop(); if (last) this.lcp = Math.round(last.startTime); }).observe({ type: "largest-contentful-paint", buffered: true }); } catch { /* not measured here */ }
+  }
+  /** Notices impatience: three quick taps on one spot, or a tap on something that looks like a button and changes nothing. */
+  private stuck(view: Leave, spot: [number, number], e: MouseEvent, at: Element | null, link: HTMLAnchorElement | null): void {
+    // Typing fields, and players and controls that are meant to be pressed again and again, say nothing here.
+    if (!at?.closest || at.closest("input, select, textarea, label, video, audio, summary, [contenteditable]")) return;
+    const now = Date.now(); this.near = [...this.near.filter(p => now - p.t < 1000 && Math.hypot(p.x - e.clientX, p.y - e.clientY) < 30), { t: now, x: e.clientX, y: e.clientY }];
+    if (this.near.length === 3 && view.rage.length < MAX_STUCK) view.rage.push(spot);
+    const leads = link && link.getAttribute("href") !== "#" && !/^javascript:/i.test(link.getAttribute("href") ?? "");
+    if (leads || view.dead.length >= MAX_STUCK || !(link || at.closest("button, [role=button], [onclick]") || getComputedStyle(at).cursor === "pointer")) return;
+    let answered = false; const yes = () => { answered = true; }, watch = new MutationObserver(yes), sound = ["scroll", "focusin", "play", "blur", "pagehide", "visibilitychange"], address = location.href;
+    watch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true }); for (const s of sound) addEventListener(s, yes, true);
+    setTimeout(() => { watch.disconnect(); for (const s of sound) removeEventListener(s, yes, true); if (!answered && address === location.href) view.dead.push(spot); }, 800);
   }
   /** Reports the current page view as it stands. Safe to call twice: the server keeps one row per view. */
   private leave(): void {

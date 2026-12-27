@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { addGoal, addShare, check, games, goals, insights, onePage, sharedReport } from "../src/insights.ts";
+import { report } from "../src/report.ts";
 
 const SITE = "https://a.example", GAMES = "https://games.a.example", SITES = { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" } }, IDS = ["site_a", "site_g"];
 const NOW = Date.UTC(2026, 11, 28, 3, 41), HOUR = 3_600_000, DAY = 24 * HOUR, FROM = NOW - 7 * DAY;
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => ({ results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) }),
@@ -122,7 +123,7 @@ test("a share link opens its own site only, hides rooms, and stops when removed"
   const { db, DB } = d1(); add(db, {}); add(db, { site_id: "site_g", origin: GAMES, path: "/ipl-auction/room-x4zbf", session_id: "r" });
   const made = await addShare(DB, "site_a", { name: "Sponsor" }, NOW) as { key: string };
   assert.equal(JSON.stringify(db.prepare("SELECT * FROM shares").all()).includes(made.key), false);
-  const get = (key: string) => sharedReport(DB, key, id => id === "site_a" ? IDS : [], 7, 0, NOW);
+  const get = (key: string) => sharedReport(DB, key, id => id === "site_a" ? IDS : [], ids => report(DB, ids, 7, 0, NOW));
   const r = (await get(made.key))!; assert.deepEqual([r.name, r.report.totals.visits, r.report.pages.map(p => p.name)], ["Sponsor", 2, ["/"]]); assert.equal(JSON.stringify(r).includes("room-"), false);
   assert.equal(await get("0".repeat(32)), undefined); assert.equal(await get("' OR 1=1 --"), undefined);
   db.exec("DELETE FROM shares"); assert.equal(await get(made.key), undefined);

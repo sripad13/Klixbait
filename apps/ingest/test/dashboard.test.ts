@@ -9,7 +9,7 @@ import { forgetPlaces, live, report } from "../src/report.ts";
 const SITE = "https://a.example", PASSWORD = "correct horse battery";
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     // D1 numbers its parameters (?1, ?2); node:sqlite takes the same as a plain list.
@@ -28,17 +28,17 @@ const NOW = Date.UTC(2026, 11, 27, 12), HOUR = 3_600_000, DAY = 24 * HOUR;
 test("report counts visits, views, time, sources and the previous period", async () => {
   const { db, d1: DB } = d1();
   add(db, { session_id: "s1", client_ts: NOW - 2 * HOUR, source: "Google", source_kind: "search", country: "IN", device: "mobile" });
-  add(db, { session_id: "s1", client_ts: NOW - 2 * HOUR + 60_000, path: "/b", country: "IN", device: "mobile" });
+  add(db, { session_id: "s1", client_ts: NOW - 2 * HOUR + 60_000, path: "/b", page_title: "Late winner", country: "IN", device: "mobile" });
   add(db, { session_id: "s1", client_ts: NOW - 2 * HOUR + 61_000, path: "/b", event_type: "custom", event_name: "signup" });
   add(db, { session_id: "s2", client_ts: NOW - 3 * DAY, country: "US" });
   add(db, { session_id: "old", client_ts: NOW - 9 * DAY });
   add(db, { session_id: "other", client_ts: NOW - HOUR, site_id: "site_b" });
   const r = await report(DB, ["site_a"], 7, 0, NOW);
-  assert.deepEqual({ ...r.totals }, { visits: 2, views: 3, events: 1, seconds: 61 });
+  assert.deepEqual({ ...r.totals }, { visits: 2, views: 3, events: 1, bounces: 1, seconds: 61 });
   assert.equal(r.previous.visits, 1);
   assert.deepEqual(r.sources.map(s => [s.name, s.kind, s.n]), [["Direct", "direct", 1], ["Google", "search", 1]]);
   assert.deepEqual(r.entries.map(s => [s.name, s.n]), [["/", 2]]);
-  assert.deepEqual(r.pages.map(s => [s.name, s.n]), [["/", 2], ["/b", 1]]);
+  assert.deepEqual(r.pages.map(s => [s.name, s.n, s.title]), [["/", 2, null], ["/b", 1, "Late winner"]]);
   assert.equal(r.series.length, 7);
   assert.deepEqual(r.series.map(s => s.visits), [0, 0, 0, 1, 0, 0, 1]);
 });
@@ -52,7 +52,7 @@ test("days start at the viewer's midnight", async () => {
 
 test("an empty site gives zeros, not an error", async () => {
   const r = await report(d1().d1, ["site_a"], 30, 0, NOW);
-  assert.deepEqual({ ...r.totals }, { visits: 0, views: 0, events: 0, seconds: null });
+  assert.deepEqual({ ...r.totals }, { visits: 0, views: 0, events: 0, bounces: 0, seconds: null });
 });
 
 test("live groups pages per visitor and hides the session id", async () => {

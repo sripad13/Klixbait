@@ -1,16 +1,16 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { geoArea, geoCentroid, geoCircle, geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath, type GeoProjection } from "d3-geo";
 import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
-import { feature, mesh } from "topojson-client";
+import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import world from "world-atlas/countries-110m.json";
-import { Avatar } from "./Avatar";
+import dots from "../land-dots.json";
 import type { LiveVisitor } from "../data";
 export type Visitor = LiveVisitor & { place: string; lat: number; lng: number };
 
 const topo = world as unknown as Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
 const LAND = feature(topo, topo.objects.land);
-const BORDERS = mesh(topo, topo.objects.countries, (a, b) => a !== b);
+// No country borders on purpose: the map data draws disputed ones, such as in Jammu and Kashmir, wrongly for India.
 // Label each country at the middle of its largest piece (so France is not pulled towards Guiana).
 const LABELS = (feature(topo, topo.objects.countries) as FeatureCollection<Polygon | MultiPolygon, { name: string }>).features.map(f => {
   const parts = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
@@ -27,9 +27,11 @@ type View = { lng: number; lat: number; zoom: number };
 type Cluster = { key: string; lng: number; lat: number; visitors: Visitor[] };
 export type GlobeHandle = { flyTo(to: Partial<View>): void; zoomBy(f: number): void; reset(): void };
 const INK = {
-  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", border: "#b9c4f3", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34", text: "#3d4675", around: "rgba(246,247,255,.85)" },
-  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", border: "#2a3266", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3", text: "#dfe3ff", around: "rgba(42,50,102,.8)" },
+  light: { sea: ["#ffffff", "#f3f3f0", "#e6e6e1"], flat: "#f1f1ed", grid: "rgba(6,6,11,.05)", land: "rgba(6,6,11,.05)", dot: "#14141c", night: "rgba(6,6,11,.06)", rim: "rgba(6,6,11,.16)", halo: "6,6,11,.07", text: "#14141c", around: "rgba(255,255,255,.9)" },
+  dark: { sea: ["#12121a", "#0b0b12", "#07070c"], flat: "#0b0b12", grid: "rgba(255,255,255,.035)", land: "rgba(211,251,34,.05)", dot: "#d3fb22", night: "rgba(0,0,0,.3)", rim: "rgba(211,251,34,.22)", halo: "211,251,34,.09", text: "#f4f4ee", around: "rgba(6,6,11,.85)" },
 };
+/** Land as evenly spaced points. Each row of the file is: latitude, points in a full circle, then runs of (first, how many). */
+const DOTS = (dots as number[][]).flatMap(([lat, n, ...runs]) => { const out: [number, number][] = [], half = lat! / 2 % 2 ? 0.5 : 0; for (let r = 0; r < runs.length; r += 2) for (let i = runs[r]!; i < runs[r]! + runs[r + 1]!; i++) out.push([-180 + (i + half) * 360 / n!, lat!]); return out; });
 const HOME: View = { lng: 20, lat: 22, zoom: 1 }, HOME_FLAT: View = { lng: 10, lat: 8, zoom: 1 };
 
 /** Point where the sun is overhead, accurate to about a degree. */
@@ -57,12 +59,13 @@ function cluster(visitors: Visitor[], radius: number): Cluster[] {
 type Props = {
   visitors: Visitor[]; selected?: string; flat: boolean; daylight: boolean; dark: boolean; spin: boolean; now: number;
   lift: number; // px to move the map centre up, so an open card does not cover the chosen pin
+  /** how many of the busiest places carry their name */ names?: number; home?: Partial<View>;
   onSelect(v: Visitor): void; onPlace(city: string): void; onZoom(z: number): void; onTouch(): void;
 };
 export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const pins = useRef(new Map<string, HTMLButtonElement>());
-  const view = useRef<View>({ ...HOME }), size = useRef({ w: 0, h: 0 });
+  const view = useRef<View>({ ...HOME, ...props.home }), size = useRef({ w: 0, h: 0 });
   const lift = useRef(0);
   const flight = useRef<{ from: View; to: View; start: number } | null>(null);
   const dirty = useRef(true), latest = useRef(props), groups = useRef<Cluster[]>([]);
@@ -110,7 +113,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       const sphere = () => { ctx.beginPath(); if (flat) path({ type: "Sphere" }); else ctx.arc(cx, cy, scale, 0, 2 * Math.PI); };
       if (!flat) { // soft halo
         const g = ctx.createRadialGradient(cx, cy, scale * 0.97, cx, cy, scale * 1.16);
-        g.addColorStop(0, `rgba(${ink.halo})`); g.addColorStop(1, "rgba(100,118,238,0)");
+        g.addColorStop(0, `rgba(${ink.halo})`); g.addColorStop(1, `rgba(${ink.halo.replace(/[^,]+$/, "0")})`);
         ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
       }
       sphere();
@@ -119,7 +122,14 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       ctx.fill();
       ctx.beginPath(); path(GRID); ctx.strokeStyle = ink.grid; ctx.lineWidth = 0.7; ctx.stroke();
       ctx.beginPath(); path(LAND); ctx.fillStyle = ink.land; ctx.fill();
-      ctx.beginPath(); path(BORDERS); ctx.strokeStyle = ink.border; ctx.lineWidth = 0.8; ctx.stroke();
+      // Points shrink and fade towards the edge, which is what makes the disc read as a ball.
+      const middle: [number, number] = [lng, lat], base = scale * 0.0088 / Math.max(1, zoom ** 0.55), sizes = 5, near = Array.from({ length: sizes }, () => new Path2D());
+      for (const at of DOTS) {
+        const c = flat ? 1 : Math.cos(geoDistance(at, middle)); if (c < 0.04) continue;
+        const q = proj(at); if (!q || q[0] < -5 || q[1] < -5 || q[0] > w + 5 || q[1] > h + 5) continue;
+        const k = Math.min(sizes - 1, Math.floor(c * sizes)), r = base * (0.4 + 0.6 * c); near[k]!.moveTo(q[0] + r, q[1]); near[k]!.arc(q[0], q[1], r, 0, 7);
+      }
+      ctx.fillStyle = ink.dot; near.forEach((p, k) => { ctx.globalAlpha = 0.35 + 0.65 * (k + 1) / sizes; ctx.fill(p); }); ctx.globalAlpha = 1;
       if (daylight) { // night side, in three steps of twilight
         const [slng, slat] = subsolar(Date.now()); const night: [number, number] = [wrap(slng + 180), -slat];
         ctx.fillStyle = ink.night;
@@ -197,15 +207,16 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
     else flyTo({ lng: c.lng, lat: c.lat, zoom: view.current.zoom * 2.4 });
     props.onTouch();
   };
+  const alone = (c: Cluster) => clusters.every(o => o === c || geoDistance([o.lng, o.lat], [c.lng, c.lat]) > 0.3), named = new Set(clusters.filter(alone).sort((a, b) => b.visitors.length - a.visitors.length).slice(0, props.names ?? 0).map(c => c.key));
   return <div className="globe" ref={box}>
     <canvas ref={canvas} role="img" aria-label="Map of where current visitors are" />
     {clusters.map(c => {
       const face = c.visitors.find(v => v.id === props.selected) ?? c.visitors[0]!; const n = c.visitors.length;
       const fresh = props.now - face.trail[0]!.at < 4000;
-      return <button key={c.key} className={"pin" + (face.id === props.selected ? " on" : "") + (fresh ? " fresh" : "")} style={{ visibility: "hidden" }}
+      return <button key={c.key} className={"pin" + (n > 1 ? " many" : "") + (face.id === props.selected ? " on" : "") + (fresh ? " fresh" : "")} style={{ visibility: "hidden" }}
         ref={el => { if (el) pins.current.set(c.key, el); else pins.current.delete(c.key); }}
         onClick={() => open(c)} aria-label={n === 1 ? `Visitor in ${face.place}` : `${n} visitors around ${face.place}`}>
-        <Avatar id={face.id} />{n > 1 && <b>{n}</b>}
+        <b>{n > 1 ? n : ""}</b>{named.has(c.key) && <em>{face.place}</em>}
       </button>;
     })}
   </div>;

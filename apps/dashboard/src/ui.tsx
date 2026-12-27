@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { ArrowDownRight, ArrowUpRight, ExternalLink, Link2, Megaphone, Monitor, Search, Smartphone, Sparkles, Tablet, Users } from "lucide-react";
+import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUp, ArrowUpRight, Download, ExternalLink, Link2, Megaphone, Monitor, Search, Smartphone, Sparkles, Tablet, Users } from "lucide-react";
 import type { Report } from "./data";
 import { countryName, Flag } from "./realtime/Flag";
+import { PageName } from "./PageName";
 
 export const num = new Intl.NumberFormat("en"), short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 export const length = (s: number | null) => s === null ? "–" : s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
@@ -24,14 +25,14 @@ export function Choice<T extends string | number>({ label, value, options, onCha
 }
 
 export type Item = { key: string; label: ReactNode; n: number; href?: string; note?: string };
-/** A ranked list. The rule under each line is its bar. */
+/** A ranked list with a small bar per line. */
 export function Ranked({ title, unit, items, total, empty, limit, more }: { title: string; unit: string; items: Item[]; total?: number; empty: ReactNode; limit?: number; more?: [string, string] }) {
   const [all, setAll] = useState(false), max = Math.max(1, ...items.map(i => i.n)), shown = limit && !all ? items.slice(0, limit) : items;
   return <Section title={title} aside={items.length > 0 && <span className="unit">{unit}</span>}>
     {items.length === 0 ? <Empty>{empty}</Empty> : <ol className="ranked">{shown.map(i => <li key={i.key}>
-      {i.href ? <a className="name" href={i.href}>{i.label}</a> : <span className="name">{i.label}</span>}<b>{num.format(i.n)}</b>{total !== undefined && <small>{share(i.n, total)}</small>}<i style={{ width: `${i.n / max * 100}%` }} /></li>)}</ol>}
+      {i.href ? <a className="name" href={i.href}>{i.label}</a> : <span className="name">{i.label}</span>}<i className="meter"><i style={{ width: `${i.n / max * 100}%` }} /></i><b>{num.format(i.n)}</b>{total !== undefined && <small>{share(i.n, total)}</small>}</li>)}</ol>}
     {limit !== undefined && items.length > limit && <button className="more" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${items.length}`}</button>}
-    {more && items.length > 0 && <a className="more" href={more[0]}>{more[1]}</a>}
+    {more && items.length > 0 && <a className="more" href={more[0]}>{more[1]}<ArrowRight /></a>}
   </Section>;
 }
 
@@ -41,18 +42,25 @@ const KINDS: Record<string, string> = { search: "Search", direct: "Direct", soci
 const withIcon = (Icon: typeof Search | undefined, text: string) => <>{Icon && <Icon />}<span>{text}</span></>;
 export const sourceLabel = (name: string, kind?: string | null) => withIcon(KIND_ICON[kind ?? "direct"], name);
 export const plain = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <span>{x.name}</span>, n: x.n }));
-export const linked = (list: { name: string; n: number }[]): Item[] => plain(list).map(i => ({ ...i, href: pageLink(i.key) }));
+export const linked = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <PageName name={x.name} />, n: x.n, href: pageLink(x.name) }));
 export const sources = (r: Report): Item[] => r.sources.map(x => ({ key: x.name + x.kind, label: sourceLabel(x.name, x.kind), n: x.n }));
 export const places = (r: Report): Item[] => r.countries.map(c => ({ key: c.name, label: <><Flag cc={c.name} /><span>{countryName(c.name)}</span></>, n: c.n }));
 export const devices = (r: Report): Item[] => r.devices.map(d => ({ key: d.name, label: withIcon(DEVICE_ICON[d.name], d.name === "mobile" ? "Phone" : d.name === "desktop" ? "Laptop or desktop" : "Tablet"), n: d.n }));
 export const kinds = (r: Report): Item[] => { const m = new Map<string, number>(); for (const s of r.sources) m.set(s.kind ?? "direct", (m.get(s.kind ?? "direct") ?? 0) + s.n); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: withIcon(KIND_ICON[k], KINDS[k] ?? k), n })); };
 
-export type Column<T> = { head: string; cell(row: T): ReactNode; /** hidden on phones */ wide?: boolean };
-export function Table<T extends { name: string }>({ first, rows, label, columns, limit = 15 }: { first: string; rows: T[]; label(row: T): ReactNode; columns: Column<T>[]; limit?: number }) {
-  const [all, setAll] = useState(false);
-  return <><table className="table"><thead><tr><th scope="col">{first}</th>{columns.map(c => <th key={c.head} scope="col" className={c.wide ? "wide" : undefined}>{c.head}</th>)}</tr></thead>
-    <tbody>{(all ? rows : rows.slice(0, limit)).map(r => <tr key={r.name}><th scope="row">{label(r)}</th>{columns.map(c => <td key={c.head} className={c.wide ? "wide" : undefined}>{c.cell(r)}</td>)}</tr>)}</tbody></table>
-    {rows.length > limit && <button className="more" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}</>;
+export type Column<T> = { head: string; cell(row: T): ReactNode; /** makes the column sortable, and is what the CSV holds */ by?(row: T): number | null; /** hidden on phones */ wide?: boolean };
+const csvCell = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) || /^[=+@-]/.test(s) && isNaN(Number(s)) ? `"${(/^[=+@-]/.test(s) && isNaN(Number(s)) ? "'" : "") + s.replace(/"/g, '""')}"` : s; };
+function saveCsv(file: string, rows: unknown[][]) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv" })); a.download = `${file}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+/** `file` names the CSV and turns its button on. */
+export function Table<T extends { name: string }>({ first, rows, label, columns, limit = 15, file }: { first: string; rows: T[]; label(row: T): ReactNode; columns: Column<T>[]; limit?: number; file?: string }) {
+  const [all, setAll] = useState(false), [sort, setSort] = useState<{ head: string; up: boolean }>();
+  const by = columns.find(c => c.head === sort?.head)?.by, value = (r: T) => by?.(r) ?? -Infinity, sorted = by ? [...rows].sort((a, b) => (value(b) - value(a)) * (sort!.up ? -1 : 1) || 0) : rows;
+  return <><table className="table"><thead><tr><th scope="col">{first}</th>{columns.map(c => <th key={c.head} scope="col" className={c.wide ? "wide" : undefined} aria-sort={sort?.head === c.head ? sort.up ? "ascending" : "descending" : undefined}>{c.by ? <button type="button" onClick={() => setSort({ head: c.head, up: sort?.head === c.head && !sort.up })}>{c.head}{sort?.head === c.head && (sort.up ? <ArrowUp /> : <ArrowDown />)}</button> : c.head}</th>)}</tr></thead>
+    <tbody>{(all ? sorted : sorted.slice(0, limit)).map(r => <tr key={r.name}><th scope="row">{label(r)}</th>{columns.map(c => <td key={c.head} className={c.wide ? "wide" : undefined}>{c.cell(r)}</td>)}</tr>)}</tbody></table>
+    <div className="table-end">{rows.length > limit && <button className="more" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
+      {file && rows.length > 0 && <button className="more quiet-link" onClick={() => saveCsv(file, [[first, ...columns.filter(c => c.by).map(c => c.head)], ...sorted.map(r => [r.name, ...columns.filter(c => c.by).map(c => c.by!(r))])])}><Download />Download CSV</button>}</div></>;
 }
 export const Figures = ({ items }: { items: [string, ReactNode, ReactNode?][] }) => <dl className="figures">{items.map(([k, v, extra]) => <div key={k}><dt>{k}</dt><dd>{v}{extra}</dd></div>)}</dl>;
 
@@ -60,6 +68,7 @@ export const PROBLEMS: Record<string, string> = {
   wrong_password: "That password isn't right.", too_many: "Too many tries. Wait a minute, then try again.", offline: "Can't reach Kliqbaits. Check your connection and try again.",
   not_configured: "No password is set yet. In Cloudflare, open klixbait-ingest, go to Settings, Variables and Secrets, and add a secret called DASHBOARD_PASSWORD with at least 12 characters.",
   no_share: "This link doesn't work any more. Ask the person who sent it for a new one.", unknown_page: "No one opened this page in this period. Try a longer one.", too_many_goals: "You have 20 goals. Remove one to add another.",
+  bad_note: "Pick a day and write a note of up to 140 letters.", too_many_notes: "You have 300 notes. Remove one to add another.",
   bad_goal: "Fill in both fields. An action name can have up to 80 letters.", bad_name: "Give the link a name of up to 60 letters.",
 };
 export const problem = (code: string) => PROBLEMS[code] ?? "Something went wrong on the server. Try again.";
