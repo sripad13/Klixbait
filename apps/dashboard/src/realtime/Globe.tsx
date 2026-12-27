@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { geoArea, geoCentroid, geoCircle, geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath, type GeoProjection } from "d3-geo";
 import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
-import { feature, mesh } from "topojson-client";
+import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import world from "world-atlas/countries-110m.json";
 import { Avatar } from "./Avatar";
@@ -10,7 +10,7 @@ export type Visitor = LiveVisitor & { place: string; lat: number; lng: number };
 
 const topo = world as unknown as Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
 const LAND = feature(topo, topo.objects.land);
-const BORDERS = mesh(topo, topo.objects.countries, (a, b) => a !== b);
+// No country borders on purpose: the map data draws disputed ones, such as in Jammu and Kashmir, wrongly for India.
 // Label each country at the middle of its largest piece (so France is not pulled towards Guiana).
 const LABELS = (feature(topo, topo.objects.countries) as FeatureCollection<Polygon | MultiPolygon, { name: string }>).features.map(f => {
   const parts = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
@@ -27,8 +27,8 @@ type View = { lng: number; lat: number; zoom: number };
 type Cluster = { key: string; lng: number; lat: number; visitors: Visitor[] };
 export type GlobeHandle = { flyTo(to: Partial<View>): void; zoomBy(f: number): void; reset(): void };
 const INK = {
-  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", border: "#b9c4f3", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34", text: "#3d4675", around: "rgba(246,247,255,.85)" },
-  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", border: "#2a3266", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3", text: "#dfe3ff", around: "rgba(42,50,102,.8)" },
+  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34", text: "#3d4675", around: "rgba(246,247,255,.85)" },
+  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3", text: "#dfe3ff", around: "rgba(42,50,102,.8)" },
 };
 const HOME: View = { lng: 20, lat: 22, zoom: 1 }, HOME_FLAT: View = { lng: 10, lat: 8, zoom: 1 };
 
@@ -119,7 +119,6 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       ctx.fill();
       ctx.beginPath(); path(GRID); ctx.strokeStyle = ink.grid; ctx.lineWidth = 0.7; ctx.stroke();
       ctx.beginPath(); path(LAND); ctx.fillStyle = ink.land; ctx.fill();
-      ctx.beginPath(); path(BORDERS); ctx.strokeStyle = ink.border; ctx.lineWidth = 0.8; ctx.stroke();
       if (daylight) { // night side, in three steps of twilight
         const [slng, slat] = subsolar(Date.now()); const night: [number, number] = [wrap(slng + 180), -slat];
         ctx.fillStyle = ink.night;
