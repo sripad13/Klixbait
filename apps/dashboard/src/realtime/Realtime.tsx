@@ -69,7 +69,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
   return <div className={"rt" + (panel ? "" : " wide")} ref={root}>
     <header className="rt-top">
       <button className="ib line" onClick={onBack} aria-label="Back to overview"><ArrowLeft /></button>
-      <h1>Realtime</h1><span className="rt-site">{site}</span>{SAMPLE && <span className="sample">Sample data</span>}
+      <h1>Live</h1><span className="rt-site">{site}</span>{SAMPLE && <span className="sample">Sample data</span>}
       <div className="rt-tools">
         <button className="ib line" aria-pressed={soundOn} aria-label="Sound when someone arrives" title="Sound when someone arrives" onClick={() => { sound.current = !soundOn; setSoundOn(!soundOn); if (!soundOn) chime(); }}>{soundOn ? <Volume2 /> : <VolumeX />}</button>
         <button className="ib line" aria-pressed={panel} aria-label="Show visitor panel" title="Show visitor panel" onClick={() => setPanel(!panel)}><PanelRight /></button>
@@ -122,7 +122,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
           <span className="face-wrap"><Avatar id={a.v.id} /><Flag cc={a.v.cc} /></span>
           <span className="who"><span><strong>{a.v.place}</strong> {a.first ? `arrived from ${a.v.source}` : "opened a page"}</span><small>{a.path}</small></span><span className="meta"><small>{ago(now - a.at)}</small></span>
         </button>)}
-        {tab === "Clocks" && clocks.map(([k, n]) => { const [city, cc, tz] = k.split("|") as [string, string, string]; const time = clock(tz, now), h = Number(time.slice(0, 2)), Icon = h >= 6 && h < 18 ? Sun : Moon; return <div key={k} className="row"><Flag cc={cc} /><span className="who"><strong>{city}</strong><small>{n === 1 ? "1 visitor" : `${n} visitors`}</small></span><Icon className="sky" /><time className="big">{time}</time></div>; })}
+        {tab === "Clocks" && clocks.map(([k, n]) => { const [city, cc, tz] = k.split("|") as [string, string, string]; const time = clock(tz, now), h = Number(time.slice(0, 2)), Icon = h >= 6 && h < 18 ? Sun : Moon; return <div key={k} className="row"><Flag cc={cc} /><span className="who"><strong>{city}</strong><small>{n === 1 ? "1 visitor" : `${n} visitors`}</small></span><Icon className="daytime" /><time className="big">{time}</time></div>; })}
       </div>
     </aside>}
   </div>;

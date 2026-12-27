@@ -19,3 +19,5 @@ export const inCategory = (name: string, key?: string) => !key || (name + "/").s
 const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 /** Every word must appear; "ipl room" finds /ipl-auction/room-x4zbf. */
 export const matches = (name: string, query: string) => { const n = decode(name).toLowerCase(); return query.toLowerCase().split(/\s+/).every(w => n.includes(w)); };
+/** "games.thesportzine.com/solo-run/" is "Solo Run". */
+export const gameName = (name: string) => { const { host, folder } = split(name); return folder ? decode(folder).split("-").map(title).join(" ") : host || name; };

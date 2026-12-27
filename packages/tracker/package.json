@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --minify --format=iife --target=es2018 --outfile=dist/klixbait.js",
+    "build": "esbuild src/index.ts --bundle --minify --format=iife --target=es2018 --outfile=dist/klixbait.js && esbuild src/heat.ts --bundle --minify --format=iife --target=es2018 --outfile=dist/heat.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

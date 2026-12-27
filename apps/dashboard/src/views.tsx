@@ -1,0 +1,106 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { Bell, CalendarDays, Search, TrendingDown, TrendingUp, Unplug, X } from "lucide-react";
+import { api, ApiError, query, SAMPLE, useApi, type Alert, type Games, type GoalResult, type Group, type Insights, type Report, type Share } from "./data";
+import { categories, gameName, inCategory, matches } from "./pages";
+import { ago, Choice, devices, Empty, Figures, kinds, length, linked, num, pageLink, places, plain, problem, Ranked, Section, share, short, sourceLabel, sources, Table, Waiting } from "./ui";
+export type ViewProps = { site: string; days: number; r: Report; onError(code: string): void };
+const pct = (v: number | null) => v === null ? "–" : `${Math.round(v * 100)}%`;
+const speed = (ms: number | null) => ms === null ? "–" : `${(ms / 1000).toFixed(1)} s`;
+const PageLink = ({ name }: { name: string }) => <a href={pageLink(name)}>{name}</a>;
+
+export function PagesView({ site, days, r, onError }: ViewProps) {
+  const [text, setText] = useState(""), [chosen, setChosen] = useState<string>(), { data } = useApi<Insights>("insights?" + query(site, days), onError);
+  const groups = useMemo(() => categories(r.pages), [r]), category = groups.some(g => g.key === chosen) ? chosen : undefined, reading = useMemo(() => new Map(data?.pages.map(p => [p.name, p])), [data]);
+  const shown = r.pages.filter(p => inCategory(p.name, category) && matches(p.name, text)), views = shown.reduce((a, p) => a + p.n, 0), narrowed = category !== undefined || text.trim() !== "";
+  return <><p className="lede">Open a page to see its heatmap, how far people read, and where they go next.</p>
+    <div className="filter"><label className="search"><Search /><input type="search" value={text} onChange={e => setText(e.target.value)} placeholder="Search pages" aria-label="Search pages" />{text && <button aria-label="Clear search" onClick={() => setText("")}><X /></button>}</label>
+      {groups.length > 0 && <div className="cats" role="group" aria-label="Category"><button aria-pressed={!category} onClick={() => setChosen(undefined)}>All</button>{groups.map(g => <button key={g.key} aria-pressed={category === g.key} onClick={() => setChosen(category === g.key ? undefined : g.key)}>{g.label} <b>{short.format(g.n)}</b></button>)}</div>}
+      <p className="sum" role="status">{narrowed && shown.length > 0 && <><b>{num.format(views)}</b> {views === 1 ? "view" : "views"} on {num.format(shown.length)} {shown.length === 1 ? "page" : "pages"}, {share(views, r.totals.views)} of all views</>}</p></div>
+    {shown.length === 0 ? <Empty>{narrowed ? "No page matches. Try a shorter word or choose All." : "No page views in this period."}</Empty>
+      : <Table key={category + text} first="Page" rows={shown} limit={20} label={p => <PageLink name={p.name} />} columns={[{ head: "Views", cell: p => <b>{num.format(p.n)}</b> }, { head: "Visits", cell: p => num.format(p.visits), wide: true }, { head: "Time", cell: p => length(reading.get(p.name)?.seconds ?? null), wide: true }, { head: "Read ¾", cell: p => pct(reading.get(p.name)?.most ?? null) }]} />}
+    <div className="cols two"><Ranked title="First page of the visit" unit="Visits" items={linked(r.entries)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Actions" unit="Times" items={plain(r.events)} limit={8} empty="Games report starts, finishes and shares here. To count something else, call klixbait.track(&quot;signup&quot;) on your site." /></div></>;
+}
+
+export function GamesView({ site, days, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Games>("games?" + query(site, days), onError); if (!data) return <Waiting error={error} retry={reload} what="your games" />;
+  if (!data.length) return <Empty>No games played yet in this period. A game shows up here the first time someone starts it.</Empty>;
+  const sum = (k: "players" | "starts" | "ends" | "shares" | "repeaters") => data.reduce((a, g) => a + g[k], 0), done = (g: { ends: number; starts: number }) => share(Math.min(g.ends, g.starts), g.starts);
+  return <><Figures items={[["Games started", num.format(sum("starts"))], ["Finished", done({ ends: sum("ends"), starts: sum("starts") })], ["Played again in one visit", share(sum("repeaters"), sum("players"))], ["Shares", num.format(sum("shares"))]]} />
+    <Section title="Every game"><Table first="Game" rows={data} label={g => <a href={pageLink(g.name)}>{gameName(g.name)}</a>} columns={[{ head: "Starts", cell: g => <b>{num.format(g.starts)}</b> }, { head: "Players", cell: g => num.format(g.players), wide: true }, { head: "Finished", cell: done }, { head: "Again", cell: g => share(g.repeaters, g.players) }, { head: "Shares", cell: g => num.format(g.shares), wide: true }]} /></Section>
+    <p className="foot">"Again" is the share of players who started the same game more than once in a visit. A player is one visit, so someone who comes back tomorrow counts again.</p></>;
+}
+
+export function GoalsView({ site, days, r, onError }: ViewProps) {
+  const { data, error, reload } = useApi<GoalResult[]>("goals?" + query(site, days), onError), [kind, setKind] = useState<"page" | "event">("page"), [wrong, setWrong] = useState<string>(), [adding, setAdding] = useState(false);
+  const add = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault(); const form = e.currentTarget, f = new FormData(form); setWrong(undefined); if (SAMPLE) return setWrong("This is sample data, so goals can't be added.");
+    api("goals?site=" + encodeURIComponent(site), { method: "POST", body: JSON.stringify({ name: f.get("name"), target: f.get("target"), kind }) }).then(() => { form.reset(); setAdding(false); reload(); }, (x: ApiError) => setWrong(problem(x.code)));
+  };
+  const remove = (g: GoalResult) => { if (!SAMPLE) api(`goals?site=${encodeURIComponent(site)}&id=${g.id}`, { method: "DELETE" }).then(reload, (x: ApiError) => onError(x.code)); };
+  if (!data) return <Waiting error={error} retry={reload} what="your goals" />;
+  return <>{data.map(g => <Section key={g.id} title={g.name} note={<>{g.kind === "page" ? "Opened " : "Did "}<code>{g.target}</code></>} aside={<Remove what="goal" onRemove={() => remove(g)} />}>
+      <p className="score"><strong>{share(g.reached, g.visits)}</strong> of visits, {num.format(g.reached)} in this period</p>
+      {g.sources.length > 0 && <Table first="Where they came from" rows={g.sources.map(s => ({ ...s, key: s.name }))} limit={6} label={s => <span className="name">{sourceLabel(s.name, s.kind)}</span>} columns={[{ head: "Reached it", cell: s => <b>{num.format(s.n)}</b> }, { head: "Visits", cell: s => num.format(s.visits), wide: true }, { head: "Rate", cell: s => share(s.n, s.visits) }]} />}</Section>)}
+    {data.length === 0 && !adding && <p className="lede">A goal is something you want visitors to do, such as open a game or share a result. Kliqbaits shows how many do it and which sources send them.</p>}
+    {!adding ? <button className="primary" onClick={() => setAdding(true)}>Add a goal</button> : <form className="form" onSubmit={add}><h2>New goal</h2>
+      <Choice label="Kind of goal" value={kind} onChange={setKind} options={[["page", "Opens a page"], ["event", "Does an action"]]} />
+      <label>Name<input name="name" required maxLength={60} placeholder={kind === "page" ? "Opened a game" : "Finished a game"} /></label>
+      <label>{kind === "page" ? "Page" : "Action"}<input name="target" required maxLength={300} list="targets" placeholder={kind === "page" ? "games.thesportzine.com/*" : "game_end"} autoCapitalize="none" autoCorrect="off" spellCheck={false} />{kind === "page" && <small>End with * to include every page below it.</small>}</label>
+      <datalist id="targets">{(kind === "page" ? r.pages.slice(0, 200) : [...r.events, ...["game_start", "game_end", "game_share"].filter(n => !r.events.some(e => e.name === n)).map(name => ({ name }))]).map(x => <option key={x.name} value={x.name} />)}</datalist>
+      <p className="wrong" role="alert">{wrong}</p><div className="buttons"><button className="primary">Save goal</button><button type="button" className="plain" onClick={() => { setAdding(false); setWrong(undefined); }}>Cancel</button></div></form>}</>;
+}
+/** Asks once more in place, so one stray tap removes nothing. */
+function Remove({ what, onRemove }: { what: string; onRemove(): void }) {
+  const [sure, setSure] = useState(false);
+  return sure ? <span className="buttons"><button className="plain danger" onClick={onRemove}>Remove {what}</button><button className="plain" onClick={() => setSure(false)}>Keep</button></span> : <button className="plain" onClick={() => setSure(true)}>Remove</button>;
+}
+
+export function SourcesView({ r }: ViewProps) {
+  const ai = r.sources.filter(s => s.kind === "ai"), n = ai.reduce((a, s) => a + s.n, 0), v = r.totals.visits;
+  return <><div className="cols two"><Ranked title="Kinds of source" unit="Visits" items={kinds(r)} total={v} empty="No visits in this period." /><Ranked title={n ? `AI assistants sent ${share(n, v)} of visits` : "AI assistants"} unit="Visits" items={plain(ai)} empty="No one has arrived from an AI assistant in this period. Being quoted without a click can't be seen from your site." /></div>
+    <div className="cols two"><Ranked title="All sources" unit="Visits" items={sources(r)} total={v} limit={15} empty="No visits in this period." /><Ranked title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div></>;
+}
+export function AudienceView({ r }: ViewProps) {
+  const v = r.totals.visits;
+  return <><div className="cols two"><Ranked title="Countries" unit="Visits" items={places(r)} total={v} limit={15} empty="No locations in this period." /><div><Ranked title="Devices" unit="Visits" items={devices(r)} total={v} empty="No devices in this period." /><Ranked title="Browsers" unit="Visits" items={plain(r.browsers)} total={v} empty="No browsers in this period." /></div></div>
+    <p className="foot">Kliqbaits doesn't store IP addresses. City is kept for 24 hours for the live map, then deleted; only the country stays.</p></>;
+}
+
+export function CompareView({ site, days, r, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), [by, setBy] = useState<"sections" | "authors" | "folders">("sections");
+  const folders = useMemo((): Group[] => {
+    const reading = new Map(data?.pages.map(p => [p.name, p]));
+    return categories(r.pages).map(c => { const all = r.pages.filter(p => inCategory(p.name, c.key)), read = all.flatMap(p => reading.get(p.name) ?? []), n = read.reduce((a, p) => a + p.n, 0), mean = (k: "scroll" | "most" | "seconds") => n ? read.reduce((a, p) => a + (p[k] ?? 0) * p.n, 0) / n : null; return { name: c.label, pages: all.length, n: c.n, visits: 0, scroll: mean("scroll"), most: mean("most"), seconds: mean("seconds") }; });
+  }, [data, r]);
+  if (!data) return <Waiting error={error} retry={reload} what="your groups" />;
+  const rows = by === "folders" ? folders : data[by], best = rows.filter(g => g.most !== null && g.n >= 30).sort((a, b) => b.most! - a.most!)[0];
+  return <><Choice label="Compare by" value={by} onChange={setBy} options={[["sections", "Sections"], ["authors", "Authors"], ["folders", "Folders"]]} />
+    {rows.length === 0 ? <Empty>{by === "folders" ? "No two pages share a folder yet." : `No ${by} seen yet. They come from the details your articles give search engines, starting with the next visit.`}</Empty> : <>
+      {best && rows.length > 1 && <p className="lede"><b>{best.name}</b> holds readers best: {pct(best.most)} get three quarters of the way down.</p>}
+      <Table first={by === "authors" ? "Author" : by === "sections" ? "Section" : "Folder"} rows={rows} label={g => g.name} columns={[{ head: "Views", cell: g => <b>{num.format(g.n)}</b> }, { head: "Pages", cell: g => num.format(g.pages), wide: true }, { head: "Per page", cell: g => num.format(Math.round(g.n / g.pages)) }, { head: "Time", cell: g => length(g.seconds), wide: true }, { head: "Read ¾", cell: g => pct(g.most) }]} /></>}
+    <p className="foot">"Read ¾" is the share of views that got at least three quarters of the way down the page.</p></>;
+}
+
+const ALERT_ICON: Record<string, typeof Bell> = { silent: Unplug, drop: TrendingDown, rise: TrendingUp, week: CalendarDays };
+export function HealthView({ site, days, alerts, onError }: ViewProps & { alerts?: Alert[] }) {
+  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), slow = data?.pages.filter(p => p.lcp !== null && p.timed >= 5).sort((a, b) => b.lcp! - a.lcp!), all = data?.speed.lcp ?? null;
+  return <><Section title="Alerts" note="Checked every hour: a site going quiet, a page taking off, and a summary each Monday.">
+      {!alerts?.length ? <Empty>Nothing to report. Alerts start once there is a week of visits to compare with.</Empty> : <ul className="alerts">{alerts.slice(0, 12).map(a => { const Icon = ALERT_ICON[a.kind] ?? Bell; return <li key={a.id} className={a.kind}><Icon /><div><strong>{a.title}</strong><p>{a.detail}</p></div><small>{ago(Date.now() - a.at)}</small></li>; })}</ul>}</Section>
+    {!data ? <Waiting error={error} retry={reload} what="speed and links" /> : <>
+      <Section title="Loading speed" note={all === null ? undefined : `Three in four views show their main content within ${speed(all)}. ${all <= 2500 ? "Google calls that good." : all <= 4000 ? "Google's mark for good is 2.5 s." : "That is slow: Google's mark for good is 2.5 s."}`}>
+        {!slow?.length ? <Empty>Not enough views measured yet. A page is listed after five.</Empty> : <Table first="Slowest pages" rows={slow} limit={8} label={p => <PageLink name={p.name} />} columns={[{ head: "Loads in", cell: p => <b className={p.lcp! > 4000 ? "bad" : p.lcp! > 2500 ? "fair" : "good"}>{speed(p.lcp)}</b> }, { head: "Views measured", cell: p => num.format(p.timed), wide: true }]} />}</Section>
+      <Section title="Broken links" note="Addresses people opened that don't exist.">
+        {!data.missing.length ? <Empty>None found in this period.</Empty> : <Table first="Address" rows={data.missing} limit={10} label={m => <>{m.name}<small>{m.source ? `Linked from ${m.source}` : "Typed in, or the link's page is unknown"}</small></>} columns={[{ head: "Times", cell: m => <b>{num.format(m.n)}</b> }, { head: "Last", cell: m => ago(Date.now() - m.at), wide: true }]} />}</Section></>}</>;
+}
+
+export function SharingView({ site, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Share[]>("shares?site=" + encodeURIComponent(site), onError), [link, setLink] = useState<string>(), [copied, setCopied] = useState(false), [wrong, setWrong] = useState<string>();
+  const add = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault(); const form = e.currentTarget; setWrong(undefined); if (SAMPLE) return setWrong("This is sample data, so links can't be made.");
+    api<{ key: string }>("shares?site=" + encodeURIComponent(site), { method: "POST", body: JSON.stringify({ name: new FormData(form).get("name") }) }).then(({ key }) => { setLink(`${location.origin}/#share=${key}`); setCopied(false); form.reset(); reload(); }, (x: ApiError) => setWrong(problem(x.code)));
+  };
+  return <><p className="lede">A link that opens a view-only report without your password, for a sponsor or partner. It shows visits, pages, sources and countries. Private game rooms, live visitors and settings stay hidden.</p>
+    <form className="form" onSubmit={add}><label>Who is it for?<input name="name" required maxLength={60} placeholder="Kit sponsor" /></label><p className="wrong" role="alert">{wrong}</p><button className="primary">Create link</button></form>
+    {link && <div className="notice"><p>Copy it now. It won't be shown again, but you can always make a new one.</p><code className="link">{link}</code><button className="primary" onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy link"}</button></div>}
+    <Section title="Links in use">{!data ? <Waiting error={error} retry={reload} what="links" /> : !data.length ? <Empty>No links yet.</Empty> : <ul className="links">{data.map(s => <li key={s.id}><div><strong>{s.name}</strong><small>Made {ago(Date.now() - s.created).toLowerCase()}</small></div><Remove what="link" onRemove={() => { if (!SAMPLE) api(`shares?site=${encodeURIComponent(site)}&id=${s.id}`, { method: "DELETE" }).then(reload, (x: ApiError) => onError(x.code)); }} /></li>)}</ul>}</Section></>;
+}

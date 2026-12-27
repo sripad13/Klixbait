@@ -4,14 +4,18 @@ export const RANGES = [1, 7, 30, 90];
 export const LIVE_MS = 10 * 60_000;
 
 // ?1 is a JSON list of site ids, the main one first. Pages of the others carry their address, so "/" stays unambiguous.
-const SITES = "site_id IN (SELECT value FROM json_each(?1))";
-const PAGE = "CASE WHEN site_id = json_extract(?1, '$[0]') THEN path ELSE replace(origin, 'https://', '') || path END";
+export const SITES = "site_id IN (SELECT value FROM json_each(?1))";
+export const PAGE = "CASE WHEN site_id = json_extract(?1, '$[0]') THEN path ELSE replace(origin, 'https://', '') || path END";
 
+/** Midnight (or the full hour) that opens the period, in the viewer's time zone. */
+export function periodStart(days: number, offset: number, now: number): number {
+  const step = days === 1 ? HOUR : DAY, shift = offset * 60_000;
+  return Math.floor((now + shift) / step) * step - shift - ((days === 1 ? 24 : days) - 1) * step;
+}
 /** `offset` is the viewer's UTC offset in minutes, so days start at their midnight. */
 export async function report(db: D1Database, sites: string[], days: number, offset: number, now: number): Promise<Report> {
-  const step = days === 1 ? HOUR : DAY, shift = offset * 60_000;
-  const last = Math.floor((now + shift) / step) * step - shift; const count = days === 1 ? 24 : days;
-  const from = last - (count - 1) * step, to = now, before = from - (now - from);
+  const step = days === 1 ? HOUR : DAY, count = days === 1 ? 24 : days;
+  const from = periodStart(days, offset, now), to = now, before = from - (now - from);
   // One row per visit, taken from its first event: min() makes SQLite return that row's other columns.
   const visits = `WITH v AS (SELECT session_id, min(client_ts) AS first, source, source_kind, campaign, ${PAGE} AS page, origin, country, device, browser FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 GROUP BY session_id) `;
   const where = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3`;
@@ -53,7 +57,8 @@ export async function live(db: D1Database, sites: string[], now: number): Promis
   return [...out.values()].reverse();
 }
 
-/** Daily: city-level location is only needed for the live map, so forget it after a day. */
+/** Daily: city-level location is only needed for the live map, so forget it after a day. Reading details go after 90. */
 export async function forgetPlaces(db: D1Database, sites: string[], now: number): Promise<void> {
   for (const site of sites) await db.prepare(`UPDATE events SET city = NULL, lat = NULL, lng = NULL, tz = NULL WHERE site_id = ?1 AND received_at < ?2 AND received_at > ?3 AND (city IS NOT NULL OR lat IS NOT NULL OR tz IS NOT NULL)`).bind(site, now - DAY, now - 8 * DAY).run();
+  for (const table of ["leaves", "alerts"]) await db.prepare(`DELETE FROM ${table} WHERE at < ?1`).bind(now - 91 * DAY).run();
 }

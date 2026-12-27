@@ -24,7 +24,7 @@ export function Trend({ report, metric }: { report: Report; metric: Metric }) {
   return <div className="trend" ref={box} onPointerLeave={() => setAt(undefined)} onPointerDown={e => point(e.clientX, e.currentTarget.getBoundingClientRect().left)} onPointerMove={e => point(e.clientX, e.currentTarget.getBoundingClientRect().left)}>
     <svg width={w} height={H} role="img" aria-label={`${NAME[metric]} per ${hourly ? "hour" : "day"}, highest ${num.format(Math.max(...s.map(p => p[metric])))}`}>
       {[0, 1, 2, 3, 4].map(i => <g key={i}><line x1={L} x2={w} y1={y(i * tick)} y2={y(i * tick)} className="grid" /><text x={L - 9} y={y(i * tick) + 4} textAnchor="end">{short.format(i * tick)}</text></g>)}
-      {s.map((p, i) => (last - i) % every === 0 && x(i) > L + 12 && <text key={p.t} x={Math.min(x(i), w - 20)} y={H - 6} textAnchor="middle">{label(p.t)}</text>)}
+      {s.map((p, i) => (last - i) % every === 0 && x(i) > L + 12 && <text key={p.t} x={Math.min(x(i), w - 24)} y={H - 6} textAnchor="middle">{label(p.t)}</text>)}
       {s.map((p, i) => { const v = p[metric], h = v ? Math.max(3, y(0) - y(v)) : 0, r = Math.min(5, bar / 2, h); return h > 0 && <path key={p.t} className={"col" + (i === at ? " on" : "") + (i === last ? " now" : "")} d={`M${x(i) - bar / 2} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} />; })}
     </svg>
     {focus && <div className="tip" style={{ left: Math.min(Math.max(x(at!), 78), w - 78) }}><b>{num.format(focus[metric])}</b> {focus[metric] === 1 ? NAME[metric].slice(0, -1) : NAME[metric]}<span>{label(focus.t, true)}{at === last && (hourly ? ", this hour so far" : ", so far today")}</span></div>}

@@ -6,7 +6,7 @@ export function recall(key: string): string | null { try { return localStorage.g
 const system = matchMedia("(prefers-color-scheme: dark)");
 const isDark = () => { const t = recall("theme"); return t ? t === "dark" : system.matches; };
 const listeners = new Set<() => void>();
-const apply = () => { document.documentElement.dataset.theme = isDark() ? "dark" : "light"; document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark() ? "#0f1120" : "#f3f5fc"); listeners.forEach(f => f()); };
+const apply = () => { document.documentElement.dataset.theme = isDark() ? "dark" : "light"; document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark() ? "#0d0c18" : "#fbfbfe"); listeners.forEach(f => f()); };
 system.addEventListener("change", apply); apply();
 export function useDark(): [boolean, () => void] {
   const [dark, set] = useState(isDark);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiveVisitor, Report } from "../../ingest/src/types";
-import { sampleReport, useSampleVisitors } from "./sample";
-export type { LiveVisitor, Report };
+import type { Alert, Games, Goal, GoalResult, Group, Insights, LiveVisitor, PageDetail, Report, Share, Shared } from "../../ingest/src/types";
+import { sampleData, sampleReport, useSampleVisitors } from "./sample";
+export type { Alert, Games, Goal, GoalResult, Group, Insights, LiveVisitor, PageDetail, Report, Share, Shared };
 export type Site = { id: string; name: string };
 /** `vite build --mode sample` makes a build that never calls the API. */
 export const SAMPLE = import.meta.env.MODE === "sample";
@@ -16,12 +16,26 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 export const getSites = (): Promise<Site[]> => SAMPLE ? Promise.resolve([{ id: "sample", name: "The Sportzine" }]) : api("sites");
 
+export const minutesEast = () => -new Date().getTimezoneOffset();
+/** Everything except the main report and the live map: loaded once per view, and again after a change. */
+export function useApi<T>(path: string, onError?: (code: string) => void) {
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path: "" }), [again, setAgain] = useState(0);
+  useEffect(() => {
+    let on = true;
+    (SAMPLE ? Promise.resolve(sampleData(path) as T) : api<T>(path)).then(data => { if (on) set({ path, data }); }, (e: ApiError) => { if (on) { set({ path, error: e.code }); onError?.(e.code); } });
+    return () => { on = false; };
+  }, [path, again]);
+  const mine = state.path === path;
+  return { data: mine ? state.data : undefined, error: mine ? state.error : undefined, reload: useCallback(() => setAgain(n => n + 1), []) };
+}
+export const query = (site: string, days: number, more = "") => `site=${encodeURIComponent(site)}&days=${days}&offset=${minutesEast()}${more}`;
+
 export function useReport(site: string, days: number, onError: (code: string) => void) {
   const [state, set] = useState<{ key: string; report?: Report; error?: string }>({ key: "" }), [again, setAgain] = useState(0);
   const key = site + days;
   useEffect(() => {
-    let live = true; const offset = -new Date().getTimezoneOffset();
-    const load = () => (SAMPLE ? Promise.resolve(sampleReport(days)) : api<Report>(`report?site=${encodeURIComponent(site)}&days=${days}&offset=${offset}`))
+    let live = true;
+    const load = () => (SAMPLE ? Promise.resolve(sampleReport(days)) : api<Report>("report?" + query(site, days)))
       .then(report => { if (live) set({ key, report }); }, (e: ApiError) => { if (live) { set(old => old.key === key && old.report ? old : { key, error: e.code }); onError(e.code); } });
     void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 120_000);
     return () => { live = false; clearInterval(t); };
