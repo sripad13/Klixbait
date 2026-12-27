@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownRight, ArrowUpRight, Globe2, LogOut } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Globe2, LogOut, Search, X } from "lucide-react";
 import { api, ApiError, getSites, SAMPLE, useReport, useVisitors, type Report, type Site } from "./data";
+import { categories, inCategory, matches } from "./pages";
 import { countryName, Flag } from "./realtime/Flag";
 
 const Realtime = lazy(() => import("./realtime/Realtime"));
@@ -52,6 +53,19 @@ function Bars({ title, unit, items, total, empty, limit, note }: { title: string
     {limit && items.length > limit && <button className="more" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${items.length}`}</button>}
   </section>;
 }
+/** Every page on its own line; the search and the categories only narrow the list and add it up. */
+function Pages({ r }: { r: Report }) {
+  const [query, setQuery] = useState(""), [chosen, setChosen] = useState<string>();
+  const groups = useMemo(() => categories(r.pages), [r]), category = groups.some(g => g.key === chosen) ? chosen : undefined;
+  const shown = r.pages.filter(p => inCategory(p.name, category) && matches(p.name, query)), views = shown.reduce((a, p) => a + p.n, 0);
+  const narrowed = category !== undefined || query.trim() !== "";
+  return <>
+    <label className="search"><Search /><input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search pages" aria-label="Search pages" />{query && <button aria-label="Clear search" onClick={() => setQuery("")}><X /></button>}</label>
+    {groups.length > 0 && <div className="cats" role="group" aria-label="Category"><button aria-pressed={!category} onClick={() => setChosen(undefined)}>All</button>{groups.map(g => <button key={g.key} aria-pressed={category === g.key} onClick={() => setChosen(category === g.key ? undefined : g.key)}>{g.label} <b>{short.format(g.n)}</b></button>)}</div>}
+    <p className="sum" role="status">{narrowed && shown.length > 0 && <><b>{num.format(views)}</b> {views === 1 ? "view" : "views"} on {num.format(shown.length)} {shown.length === 1 ? "page" : "pages"}, {r.totals.views ? (views / r.totals.views * 100).toFixed(1) : 0}% of all views</>}</p>
+    <Bars key={category + query} title="Pages" unit="Views" items={plain(shown)} total={r.totals.views} limit={15} empty={narrowed ? "No page matches. Try a shorter word or choose All." : "No page views in this period."} />
+  </>;
+}
 const plain = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: x.name, n: x.n }));
 const places = (r: Report): Item[] => r.countries.map(c => ({ key: c.name, label: <><Flag cc={c.name} />{countryName(c.name)}</>, n: c.n }));
 const kinds = (r: Report): Item[] => { const m = new Map<string, number>(); for (const s of r.sources) m.set(s.kind ?? "direct", (m.get(s.kind ?? "direct") ?? 0) + s.n); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: KINDS[k] ?? k, n })); };
@@ -79,7 +93,7 @@ function Body({ page, r, site }: { page: Exclude<Page, "realtime">; r: Report; s
   </>;
   if (page === "traffic") return <><Trend report={r} /><div className="cols two"><Bars title="Kinds of source" unit="Visits" items={kinds(r)} total={t.visits} empty="No visits in this period." /><Bars title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div><Bars title="All sources" unit="Visits" items={plain(r.sources)} total={t.visits} limit={15} empty="No visits in this period." /></>;
   if (page === "audience") return <><Bars title="Countries" unit="Visits" items={places(r)} total={t.visits} limit={12} empty="No locations in this period." /><div className="cols two"><Bars title="Devices" unit="Visits" items={r.devices.map(d => ({ key: d.name, label: d.name[0]!.toUpperCase() + d.name.slice(1), n: d.n }))} total={t.visits} empty="No devices in this period." /><Bars title="Browsers" unit="Visits" items={plain(r.browsers)} total={t.visits} empty="No browsers in this period." /></div><p className="foot">Kliqbaits doesn't store IP addresses. City is kept for 24 hours for the live map, then deleted; only the country stays.</p></>;
-  if (page === "content") return <><Bars title="Pages" unit="Views" items={plain(r.pages)} total={t.views} limit={15} empty="No page views in this period." /><div className="cols two"><Bars title="First page of the visit" unit="Visits" items={plain(r.entries)} total={t.visits} limit={8} empty="No visits in this period." /><Bars title="Events" unit="Times" items={plain(r.events)} limit={8} empty="Call klixbait.track(&quot;signup&quot;) on your site to count an action here." /></div></>;
+  if (page === "content") return <><Pages r={r} /><div className="cols two"><Bars title="First page of the visit" unit="Visits" items={plain(r.entries)} total={t.visits} limit={8} empty="No visits in this period." /><Bars title="Events" unit="Times" items={plain(r.events)} limit={8} empty="Call klixbait.track(&quot;signup&quot;) on your site to count an action here." /></div></>;
   return <><section className="lead"><strong>{num.format(fromAi)}</strong><p>visits came from AI assistants, {t.visits ? (fromAi / t.visits * 100).toFixed(1) : 0}% of all visits in this period.</p></section><Bars title="Assistants" unit="Visits" items={plain(ai)} total={fromAi} empty="No one has arrived from an AI assistant in this period." /><p className="foot">This counts people who clicked a link in an assistant's answer. Being quoted without a click can't be seen from your site.</p></>;
 }
 
