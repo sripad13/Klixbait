@@ -44,7 +44,7 @@ export const sourceLabel = (name: string, kind?: string | null) => withIcon(KIND
 export const plain = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <span>{x.name}</span>, n: x.n }));
 export const linked = (list: { name: string; n: number }[]): Item[] => list.map(x => ({ key: x.name, label: <PageName name={x.name} />, n: x.n, href: pageLink(x.name) }));
 export const sources = (r: Report): Item[] => r.sources.map(x => ({ key: x.name + x.kind, label: sourceLabel(x.name, x.kind), n: x.n }));
-export const places = (r: Report): Item[] => r.countries.map(c => ({ key: c.name, label: <><Flag cc={c.name} /><span>{countryName(c.name)}</span></>, n: c.n }));
+export const places = (r: Pick<Report, "countries">): Item[] => r.countries.map(c => ({ key: c.name, label: <><Flag cc={c.name} /><span>{countryName(c.name)}</span></>, n: c.n }));
 export const devices = (r: Report): Item[] => r.devices.map(d => ({ key: d.name, label: withIcon(DEVICE_ICON[d.name], d.name === "mobile" ? "Phone" : d.name === "desktop" ? "Laptop or desktop" : "Tablet"), n: d.n }));
 export const kinds = (r: Report): Item[] => { const m = new Map<string, number>(); for (const s of r.sources) m.set(s.kind ?? "direct", (m.get(s.kind ?? "direct") ?? 0) + s.n); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: k, label: withIcon(KIND_ICON[k], KINDS[k] ?? k), n })); };
 
@@ -69,6 +69,7 @@ export const PROBLEMS: Record<string, string> = {
   not_configured: "No password is set yet. In Cloudflare, open klixbait-ingest, go to Settings, Variables and Secrets, and add a secret called DASHBOARD_PASSWORD with at least 12 characters.",
   no_share: "This link doesn't work any more. Ask the person who sent it for a new one.", unknown_page: "No one opened this page in this period. Try a longer one.", too_many_goals: "You have 20 goals. Remove one to add another.",
   bad_note: "Pick a day and write a note of up to 140 letters.", too_many_notes: "You have 300 notes. Remove one to add another.",
+  push_failed: "The alert service didn't accept this device. Try again in a minute.", too_many_devices: "20 devices already get alerts. Turn one off first.", bad_device: "This browser's alert service isn't supported.",
   bad_goal: "Fill in both fields. An action name can have up to 80 letters.", bad_name: "Give the link a name of up to 60 letters.",
 };
 export const problem = (code: string) => PROBLEMS[code] ?? "Something went wrong on the server. Try again.";

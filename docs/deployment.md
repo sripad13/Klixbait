@@ -34,4 +34,10 @@ corepack enable && pnpm install
 pnpm --filter @klixbait/ingest dev
 pnpm --filter @klixbait/dashboard exec vite --mode sample   # dashboard with invented data
 ```
+## Google search words
+Optional secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: an OAuth client for a web application, with the return address `https://kliqbaits.falsewinger.com/api/google/callback` and the Search Console API turned on. Publish the consent screen ("In production"), or Google ends the connection every seven days. The owner then connects from the Search page. The token is stored encrypted with a key made from `DASHBOARD_PASSWORD`, so changing the password means connecting again.
+
+## Alerts on phones
+Nothing to set up. The Worker makes its own signing key on first use and keeps it in `settings`; deleting it silences every device. Pushes carry no content.
+
 Never put tokens or secrets in Git.

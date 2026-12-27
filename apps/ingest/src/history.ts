@@ -1,4 +1,4 @@
-import { SITES } from "./report.ts";
+import { HUMAN, READER, SITES } from "./report.ts";
 import type { Count, Note, Report, Totals } from "./types.ts";
 const DAY = 86_400_000;
 /** The calendar day a moment falls on, `offset` minutes east of UTC. */
@@ -6,8 +6,8 @@ export const dayOf = (ms: number, offset: number) => new Date(ms + offset * 60_0
 export const dayStart = (day: string, offset: number) => Date.parse(day + "T00:00:00Z") - offset * 60_000;
 export const addDays = (day: string, n: number) => new Date(Date.parse(day + "T00:00:00Z") + n * DAY).toISOString().slice(0, 10);
 
-const WHERE = "FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at < ?3";
-const FIRST = `WITH v AS (SELECT session_id, min(client_ts), source, source_kind, campaign, path, country, device, browser ${WHERE} GROUP BY session_id) `;
+const WHERE = "FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at < ?3 AND " + HUMAN;
+const FIRST = `WITH v AS (SELECT session_id, min(client_ts), source, source_kind, campaign, path, country, device, browser, ${READER} AS reader ${WHERE} GROUP BY session_id) `;
 const TOP = "GROUP BY 2, 3 ORDER BY visits DESC, name LIMIT 300";
 const visits = (dim: string, name: string, kind = "''") => `${FIRST}SELECT '${dim}' AS dim, ${name} AS name, ${kind} AS kind, count(*) AS visits, 0 AS views, 0 AS bounces, 0 AS seconds, 0 AS timed FROM v WHERE ${name} IS NOT NULL ${TOP}`;
 /** One statement per list: D1 allows only a few SELECTs joined into one. */
@@ -16,7 +16,7 @@ const LISTS = [
   `SELECT 'page' AS dim, path AS name, '' AS kind, count(DISTINCT session_id) AS visits, count(*) AS views, 0 AS bounces, 0 AS seconds, 0 AS timed ${WHERE} AND event_type = 'pageview' GROUP BY path ORDER BY views DESC, name LIMIT 300`,
   `SELECT 'event' AS dim, event_name AS name, '' AS kind, count(DISTINCT session_id) AS visits, count(*) AS views, 0 AS bounces, 0 AS seconds, 0 AS timed ${WHERE} AND event_type = 'custom' GROUP BY event_name ORDER BY views DESC, name LIMIT 100`,
   `WITH v AS (SELECT session_id, max(client_ts), path ${WHERE} AND event_type = 'pageview' GROUP BY session_id) SELECT 'exit' AS dim, path AS name, '' AS kind, count(*) AS visits, 0 AS views, 0 AS bounces, 0 AS seconds, 0 AS timed FROM v ${TOP}`,
-  visits("entry", "path"), visits("source", "coalesce(source, 'Direct')", "coalesce(source_kind, 'direct')"), visits("campaign", "campaign"), visits("country", "country"), visits("device", "device"), visits("browser", "browser"),
+  visits("entry", "path"), visits("source", "coalesce(source, 'Direct')", "coalesce(source_kind, 'direct')"), visits("campaign", "campaign"), visits("country", "country"), visits("device", "device"), visits("browser", "browser"), visits("reader", "reader"),
 ];
 type Row = { site_id: string; dim: string; name: string; kind: string; visits: number; views: number; bounces: number; seconds: number; timed: number };
 
@@ -82,7 +82,7 @@ export async function yearReport(db: D1Database, sites: string[], hosts: Record<
     totals: totalsOf(totals, events.reduce((a, e) => a + e.n, 0)), previous: await totalsBetween(db, sites, yearBefore(from), yearBefore(today)),
     series: months.map(k => ({ t: Date.parse(k + "-15T00:00:00Z"), ...month.get(k)! })),
     sources: list("source", "visits"), campaigns: list("campaign", "visits"), pages: list("page", "views", 1000), entries: list("entry", "visits"), exits: list("exit", "visits"), events,
-    countries: list("country", "visits"), devices: list("device", "visits"), browsers: list("browser", "visits"),
+    countries: list("country", "visits"), devices: list("device", "visits"), browsers: list("browser", "visits"), readers: list("reader", "visits"),
     sites: sites.map(s => ({ name: hosts[s]!, n: totals.filter(r => r.site_id === s).reduce((a, r) => a + r.visits, 0) })).filter(s => s.n).sort((a, b) => b.n - a.n),
   };
 }

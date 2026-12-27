@@ -4,8 +4,8 @@ import { originOf } from "./index.ts";
 const INSERT = `INSERT OR IGNORE INTO events
   (site_id, event_id, schema_version, event_type, event_name, session_id, client_ts, received_at,
    url, path, page_title, referrer, origin, user_agent, properties,
-   source, source_kind, campaign, device, browser, country, city, lat, lng, tz)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+   source, source_kind, campaign, device, browser, country, city, lat, lng, tz, bot, back)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /** One transaction. An event that is already stored is skipped, so sending twice is harmless. */
 export async function writeEvents(db: D1Database, events: EventMessage[]): Promise<void> {
@@ -15,7 +15,7 @@ export async function writeEvents(db: D1Database, events: EventMessage[]): Promi
     e.url, e.path, e.title ?? null, e.referrer ?? null, e.origin,
     e.properties ? JSON.stringify(e.properties) : null,
     e.source ?? null, e.kind ?? null, e.campaign ?? null, e.device ?? null, e.browser ?? null,
-    e.country ?? null, e.city ?? null, e.lat ?? null, e.lng ?? null, e.tz ?? null,
+    e.country ?? null, e.city ?? null, e.lat ?? null, e.lng ?? null, e.tz ?? null, e.bot ?? null, e.back ?? null,
   )));
 }
 

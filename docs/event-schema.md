@@ -63,6 +63,12 @@ Keep first-touch and last-non-direct touchpoints separately. Capture source, med
 ## Privacy constraints
 Never capture typed text, input values, password fields, keystrokes, payment form values or raw page text. Apply exclusions and masking. Client-supplied geo/device details are untrusted; enrichment is server-side. Do not use payment personal data to build visitor identity.
 
+## Suspected bots
+Each event says what the browser had seen when it was sent (`by`): `input` (a touch, key or pointer, never which), `stay` (looked at for five seconds), `quiet` or `auto` (the browser is run by a program). A later `alive` message clears the events that were sent too early. `events.bot` is empty for people, `quiet` while undecided, then `still`, `auto` or `network <company>`. Every report leaves out all but the first two. The network's owner is matched against a list of server companies; only that company's name is stored.
+
+## Returning readers
+The browser keeps one date, its last visit, in `localStorage`, and the first event of a visit carries the days since then (`back`, -1 for a first visit). There is no visitor id. Nothing is stored or sent for European time zones, or with Global Privacy Control or Do Not Track on, because storage that isn't strictly needed requires consent there.
+
 ## Visitor and session aggregation
 Visitor history must be configurable and pseudonymous. Session boundaries, active time, attribution and identity reset must be defined before production. Active time requires visibility/activity signals and idle detection; it is not page-open duration.
 

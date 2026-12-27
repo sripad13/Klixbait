@@ -6,6 +6,7 @@ export type Report = {
   series: { t: number; visits: number; views: number }[];
   /** Visits per web address: one entry unless other sites are reported inside this one. */ sites: Count[];
   sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number; /** as the page calls itself; missing in the 12-month view */ title?: string | null })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
+  /** visits by how long ago the reader was last here: new, same, next, week, month, longer. Empty until measured. */ readers: Count[];
 };
 export type LiveVisitor = { id: string; city: string | null; cc: string | null; lat: number | null; lng: number | null; tz: string | null; source: string; kind: string; device: string; trail: { path: string; at: number }[] };
 export type Reading = { n: number; scroll: number | null; /** share of views that got at least 75% down the page */ most: number | null; seconds: number | null };
@@ -26,3 +27,9 @@ type Seen = { n: number; /** percent of readers who got to each percent of the p
 /** In `before` and `after`, a null name means the visit began or ended here. */
 export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
 export type Note = { id: string; day: string; text: string };
+/** Visits that look automated and are left out of every other number. `kinds`: auto, network, still. */
+export type Bots = { visits: number; people: number; kinds: Count[]; networks: Count[]; pages: Count[]; countries: Count[]; sources: Count[] };
+/** A story's first 24 hours. `usual`: the median of other stories at this age, missing until there are enough. Curves are views by the end of each hour, from 0. */
+export type Story = { name: string; title: string | null; start: number; /** hours, at most 24 */ age: number; views: number; usual: number | null; curve: number[]; usualCurve: number[] | null; source: string | null; kind: string | null; most: number | null; seconds: number | null };
+export type Word = { name: string; clicks: number; shown: number; position: number | null };
+export type SearchWords = { state: "setup" | "connect" | "reconnect" | "refused" | "no_site" } | { state: "ready"; from: string; to: string; total: Word; before: Word; words: Word[]; pages: Word[]; discover: number; news: number };
