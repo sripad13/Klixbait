@@ -60,6 +60,7 @@ export const PROBLEMS: Record<string, string> = {
   wrong_password: "That password isn't right.", too_many: "Too many tries. Wait a minute, then try again.", offline: "Can't reach Kliqbaits. Check your connection and try again.",
   not_configured: "No password is set yet. In Cloudflare, open klixbait-ingest, go to Settings, Variables and Secrets, and add a secret called DASHBOARD_PASSWORD with at least 12 characters.",
   no_share: "This link doesn't work any more. Ask the person who sent it for a new one.", unknown_page: "No one opened this page in this period. Try a longer one.", too_many_goals: "You have 20 goals. Remove one to add another.",
+  bad_note: "Pick a day and write a note of up to 140 letters.", too_many_notes: "You have 300 notes. Remove one to add another.",
   bad_goal: "Fill in both fields. An action name can have up to 80 letters.", bad_name: "Give the link a name of up to 60 letters.",
 };
 export const problem = (code: string) => PROBLEMS[code] ?? "Something went wrong on the server. Try again.";

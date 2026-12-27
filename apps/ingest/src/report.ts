@@ -20,7 +20,7 @@ export async function report(db: D1Database, sites: string[], days: number, offs
   const visits = `WITH v AS (SELECT session_id, min(client_ts) AS first, source, source_kind, campaign, ${PAGE} AS page, origin, country, device, browser FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 GROUP BY session_id) `;
   const where = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3`;
   const top = (column: string) => `${visits}SELECT ${column} AS name, count(*) AS n FROM v WHERE ${column} IS NOT NULL GROUP BY 1 ORDER BY n DESC, name LIMIT 50`;
-  const totals = `SELECT count(*) AS visits, coalesce(sum(p), 0) AS views, coalesce(sum(c), 0) AS events, avg(CASE WHEN p > 1 THEN span END) / 1000.0 AS seconds FROM (SELECT sum(event_type = 'pageview') AS p, sum(event_type = 'custom') AS c, max(client_ts) - min(client_ts) AS span ${where} GROUP BY session_id)`;
+  const totals = `SELECT count(*) AS visits, coalesce(sum(p), 0) AS views, coalesce(sum(c), 0) AS events, coalesce(sum(p = 1 AND c = 0), 0) AS bounces, avg(CASE WHEN p > 1 THEN span END) / 1000.0 AS seconds FROM (SELECT sum(event_type = 'pageview') AS p, sum(event_type = 'custom') AS c, max(client_ts) - min(client_ts) AS span ${where} GROUP BY session_id)`;
   const run = (sql: string, a = from, b = to, ...more: unknown[]) => db.prepare(sql).bind(JSON.stringify(sites), a, b, ...more);
   const res = await db.batch<Record<string, unknown>>([
     run(totals), run(totals, before, from - 1),
@@ -30,14 +30,15 @@ export async function report(db: D1Database, sites: string[], days: number, offs
     run(`SELECT ${PAGE} AS name, count(*) AS n, count(DISTINCT session_id) AS visits ${where} AND event_type = 'pageview' GROUP BY 1 ORDER BY n DESC, name LIMIT 1000`),
     run(top("page")),
     run(`SELECT event_name AS name, count(*) AS n ${where} AND event_type = 'custom' GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),
+    run(`WITH x AS (SELECT session_id, max(client_ts), ${PAGE} AS page ${where} AND event_type = 'pageview' GROUP BY session_id) SELECT page AS name, count(*) AS n FROM x GROUP BY 1 ORDER BY n DESC, name LIMIT 50`),
     run(top("country")), run(top("device")), run(top("browser")), run(top("replace(origin, 'https://', '')")),
   ]);
   const rows = <T,>(i: number) => res[i]!.results as T[];
   const found = new Map(rows<{ i: number; visits: number; views: number }>(2).map(r => [r.i, r]));
   return {
-    from, to, step, totals: rows<Totals>(0)[0]!, previous: rows<Totals>(1)[0]!,
+    from, to, step, unit: days === 1 ? "hour" : "day", lastYear: null, totals: rows<Totals>(0)[0]!, previous: rows<Totals>(1)[0]!,
     series: Array.from({ length: count }, (_, i) => ({ t: from + i * step, visits: found.get(i)?.visits ?? 0, views: found.get(i)?.views ?? 0 })),
-    sources: rows(3), campaigns: rows(4), pages: rows(5), entries: rows(6), events: rows(7), countries: rows(8), devices: rows(9), browsers: rows(10), sites: rows(11),
+    sources: rows(3), campaigns: rows(4), pages: rows(5), entries: rows(6), events: rows(7), exits: rows(8), countries: rows(9), devices: rows(10), browsers: rows(11), sites: rows(12),
   };
 }
 

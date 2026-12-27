@@ -1,7 +1,7 @@
 // Invented data in the same shape as the API, used only by the sample build.
 import { useEffect, useState } from "react";
 
-import type { Alert, Games, GoalResult, Group, Insights, LiveVisitor as Visitor, PageDetail, Report, Share } from "../../ingest/src/types";
+import type { Alert, Games, GoalResult, Group, Insights, LiveVisitor as Visitor, Note, PageDetail, Report, Share } from "../../ingest/src/types";
 const WINDOW_MS = 10 * 60_000;
 
 const CITIES: [string, string, number, number, string, number][] = [
@@ -66,6 +66,11 @@ export function useSampleVisitors(onArrive: (v: Visitor) => void): Visitor[] {
 
 const share = (total: number, list: [string, number, string?][]) => list.map(([name, part, kind]) => ({ name, kind, n: Math.round(total * part) }));
 export function sampleReport(days: number): Report {
+  if (days === 365) {
+    const r = sampleReport(90), now = new Date(), series = Array.from({ length: 12 }, (_, i) => { const t = Date.UTC(now.getFullYear(), now.getMonth() - 11 + i, 15), visits = Math.round(41000 + i * 3400 + Math.sin(i * 1.7) * 7000) * (i === 11 ? now.getDate() / 31 : 1) | 0; return { t, visits, views: Math.round(visits * 2.35) }; });
+    const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0), k = visits / r.totals.visits, up = <T extends { n: number }>(l: T[]) => l.map(x => ({ ...x, n: Math.round(x.n * k) }));
+    return { ...r, from: series[0]!.t, step: 30 * 86_400_000, unit: "month", series, totals: { ...r.totals, visits, views, bounces: Math.round(visits * .41) }, previous: { ...r.previous, visits: Math.round(visits / 1.62), views: Math.round(views / 1.7), bounces: Math.round(visits / 1.62 * .47) }, lastYear: null, sources: up(r.sources), campaigns: up(r.campaigns), pages: up(r.pages), entries: up(r.entries), exits: up(r.exits), events: up(r.events), countries: up(r.countries), devices: up(r.devices), browsers: up(r.browsers) };
+  }
   const now = Date.now(), step = days === 1 ? 3_600_000 : 86_400_000; const start = new Date(now);
   if (days === 1) start.setMinutes(0, 0, 0); else start.setHours(0, 0, 0, 0);
   const count = days === 1 ? 24 : days, from = +start - (count - 1) * step;
@@ -79,13 +84,14 @@ export function sampleReport(days: number): Report {
   const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0);
   const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008], ["/football/transfer-round-up", .03], ["/football/derby-preview", .02], ["games.thesportzine.com/ipl-auction/", .018], ["games.thesportzine.com/ipl-auction/room-k3v9p", .002], ["games.thesportzine.com/ipl-auction/room-m7t2d", .001], ["games.thesportzine.com/solo-run/", .012]]);
   return {
-    from, to: now, step, series, sites: [],
-    totals: { visits, views, events: Math.round(visits * .061), seconds: 168 },
-    previous: { visits: Math.round(visits / 1.184), views: Math.round(views / 1.217), events: Math.round(visits * .061 / 1.093), seconds: 151 },
+    from, to: now, step, unit: days === 1 ? "hour" : "day", series, sites: [], lastYear: days === 1 ? null : { visits: Math.round(visits / 1.71), views: Math.round(views / 1.8), bounces: 0, events: 0, seconds: 139 },
+    totals: { visits, views, bounces: Math.round(visits * .41), events: Math.round(visits * .061), seconds: 168 },
+    previous: { visits: Math.round(visits / 1.184), views: Math.round(views / 1.217), bounces: Math.round(visits / 1.184 * .45), events: Math.round(visits * .061 / 1.093), seconds: 151 },
     sources: share(visits, [["Google", .401, "search"], ["Direct", .2, "direct"], ["X", .114, "social"], ["Facebook", .074, "social"], ["Instagram", .054, "social"], ["ChatGPT", .042, "ai"], ["Reddit", .031, "social"], ["Bing", .024, "search"], ["Perplexity", .019, "ai"], ["newsnow.co.uk", .016, "referral"], ["Gemini", .012, "ai"], ["Claude", .009, "ai"], ["Copilot", .004, "ai"]]),
     campaigns: share(visits, [["gw15-newsletter", .038], ["transfer-window", .024], ["abu-dhabi-live", .013]]),
     pages: pages.map(p => ({ ...p, visits: Math.round(p.n * .72) })),
     entries: share(visits, [["/fpl-tips-gw15", .24], ["/man-united-transfer-news", .19], ["/", .14], ["/f1-abu-dhabi-qualifying", .13], ["/premier-league-table", .09], ["/barcelona-injury-update", .08], ["/ipl-auction-tracker", .06]]),
+    exits: share(visits, [["/fpl-tips-gw15", .21], ["/", .16], ["/man-united-transfer-news", .15], ["/f1-abu-dhabi-qualifying", .12], ["/premier-league-table", .1], ["/barcelona-injury-update", .09]]),
     events: share(visits, [["newsletter_signup", .031], ["video_play", .021], ["share_article", .009]]),
     countries: share(visits, [["IN", .29], ["GB", .21], ["US", .16], ["NG", .09], ["KE", .045], ["ZA", .038], ["AE", .033], ["AU", .028], ["ES", .024], ["BR", .02], ["SG", .015], ["DE", .013]]),
     devices: share(visits, [["mobile", .71], ["desktop", .26], ["tablet", .03]]),
@@ -101,14 +107,17 @@ export function sampleData(path: string): unknown {
     return { pages: r.pages.map((p, i) => ({ name: p.name, n: Math.round(p.n * .93), scroll: depth[i] ?? 50, most: ((depth[i] ?? 50) - 18) / 100, seconds: 40 + (i * 37) % 130, lcp: 1300 + (i * 811) % 3400, timed: Math.round(p.n * .6) })), speed: { lcp: 2140, timed: Math.round(r.totals.views * .6) },
       authors: [group("Asha Menon", 34, .31, 68, .52, 142), group("Ravi Kulkarni", 41, .26, 57, .39, 96), group("Tom Whitfield", 18, .14, 61, .44, 118), group("Leena Dsouza", 12, .07, 73, .6, 171)],
       sections: [group("Football", 61, .46, 62, .45, 121), group("F1", 22, .17, 66, .5, 134), group("Cricket", 19, .12, 54, .36, 88), group("Fantasy", 9, .19, 71, .57, 150)],
+      ages: [group("First day", 14, .34, 66, .5, 128), group("First week", 38, .29, 63, .46, 121), group("First month", 61, .16, 59, .41, 104), group("First year", 212, .14, 52, .34, 88), group("Older", 340, .07, 48, .29, 74)],
+      stuck: [{ name: "/premier-league-table", rage: 61, dead: 148, views: 11800 }, { name: "/", rage: 22, dead: 35, views: 15200 }, { name: G + "ipl-auction/", rage: 19, dead: 4, views: 3100 }],
       missing: [{ name: "/fpl-tips-gw14", n: 212, at: now - 3_600_000, source: "thesportzine.com/fpl-tips-gw15" }, { name: "/football/old-derby-preview", n: 47, at: now - 86_400_000, source: "google.com/" }, { name: "/f1/calender", n: 19, at: now - 2 * 86_400_000, source: null }] } satisfies Insights;
   }
   if (what === "games") return ([["solo-run/", 2140, 5210, 4480, 610, 2010, 870], ["save-manchester-united/", 1730, 2280, 1120, 402, 420, 310], ["ipl-auction/", 960, 1090, 610, 288, 104, 90], ["penalty-shootout/", 880, 2640, 2390, 141, 1500, 560], ["football-chess/", 410, 690, 470, 38, 210, 140], ["guess-the-player/", 390, 390, 351, 22, 0, 0]] as const).map(([p, players, starts, ends, shares, replays, repeaters]) => ({ name: G + p, visits: Math.round(players * 1.3), players, starts, ends, shares, replays, repeaters })) satisfies Games;
   if (what === "goals") return [{ id: "g1", name: "Newsletter sign-ups", kind: "event", target: "newsletter_signup", visits: r.totals.visits, reached: Math.round(r.totals.visits * .031), sources: [["Google", "search", .018], ["ChatGPT", "ai", .071], ["X", "social", .024], ["Direct", "direct", .052]].map(([name, kind, rate], i) => { const v = r.sources.find(s => s.name === name)!.n; return { name: name as string, kind: kind as string, visits: v, n: Math.round(v * (rate as number)) + i }; }) }, { id: "g2", name: "Played Solo Run", kind: "page", target: G + "solo-run/*", visits: r.totals.visits, reached: Math.round(r.totals.visits * .044), sources: [{ name: "Direct", kind: "direct", visits: 15000, n: 1510 }, { name: "Instagram", kind: "social", visits: 4100, n: 820 }] }] satisfies GoalResult[];
   if (what === "alerts") return [{ id: "a1", at: now - 42 * 60_000, kind: "rise", title: "A page is taking off", detail: "/man-united-transfer-news had 412 views in the last hour." }, { id: "a2", at: now - 30 * 3_600_000, kind: "drop", title: "games.thesportzine.com is much quieter than usual", detail: "61 views in 6 hours, against about 240 normally." }, { id: "a3", at: now - 6 * 86_400_000, kind: "week", title: "Your week", detail: "18,204 visits, 12% more than the week before. Most read: /fpl-tips-gw15. Biggest source: Google." }] satisfies Alert[];
+  if (what === "notes") { const d = (n: number) => new Date(now - n * 86_400_000).toISOString().slice(0, 10); return [{ id: "n1", day: d(8), text: "New homepage" }, { id: "n2", day: d(1), text: "Transfer story shared by a fan page" }, { id: "n3", day: d(70), text: "Google core update" }] satisfies Note[]; }
   if (what === "shares") return [{ id: "s1", name: "Kit sponsor", created: now - 9 * 86_400_000 }] satisfies Share[];
   const name = q.get("name") || "/", page = r.pages.find(p => p.name === name) ?? r.pages[0]!;
-  const seen = (n: number, bend: number) => ({ n, seconds: 128, reach: Array.from({ length: 101 }, (_, p) => Math.round((p < 14 ? 100 : 100 * (1 - ((p - 14) / 86) ** bend * .82)) * 10) / 10), taps: Array.from({ length: 420 }, (_, i) => { const at = [[-60, 900], [80, 3100], [0, 5200], [-90, 8600], [10, 9300]][i % 5]!; return [Math.round(at[0]! + Math.sin(i * 7.3) * 38), Math.round(at[1]! + Math.cos(i * 3.1) * 130)] as [number, number]; }) });
+  const seen = (n: number, bend: number) => ({ n, seconds: 128, reach: Array.from({ length: 101 }, (_, p) => Math.round((p < 14 ? 100 : 100 * (1 - ((p - 14) / 86) ** bend * .82)) * 10) / 10), taps: Array.from({ length: 420 }, (_, i) => { const at = [[-60, 900], [80, 3100], [0, 5200], [-90, 8600], [10, 9300]][i % 5]!; return [Math.round(at[0]! + Math.sin(i * 7.3) * 38), Math.round(at[1]! + Math.cos(i * 3.1) * 130)] as [number, number]; }), rage: Array.from({ length: 24 }, (_, i) => [Math.round(-60 + Math.sin(i * 5) * 14), Math.round(900 + Math.cos(i * 3) * 40)] as [number, number]), dead: Array.from({ length: 40 }, (_, i) => [Math.round(80 + Math.sin(i * 5) * 20), Math.round(3100 + Math.cos(i * 3) * 60)] as [number, number]) });
   return { name, url: "https://example.com" + name, title: "FPL tips for gameweek 15: who to captain and who to sell", views: page.n, visits: page.visits, phone: seen(Math.round(page.n * .7), 1.1), wide: seen(Math.round(page.n * .22), 1.7),
     before: [{ name: null, n: Math.round(page.visits * .61) }, { name: "/", n: Math.round(page.visits * .17) }, { name: "/fpl-captain-picks", n: Math.round(page.visits * .08) }], after: [{ name: null, n: Math.round(page.visits * .57) }, { name: "/fpl-captain-picks", n: Math.round(page.visits * .19) }, { name: "/premier-league-table", n: Math.round(page.visits * .09) }], out: [{ name: G + "solo-run/", n: Math.round(page.visits * .06) }] } satisfies PageDetail;
 }

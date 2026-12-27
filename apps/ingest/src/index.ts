@@ -3,8 +3,10 @@ import { consume } from "./consume.ts";
 import { context, isBot, sourceOf, type Context, type Source } from "./context.ts";
 import { validLeave, writeEvents, writeLeave } from "./write.ts";
 import { forgetPlaces, live, periodStart, RANGES, report } from "./report.ts";
+import { addNote, lastYear, notes, rollUp, yearReport } from "./history.ts";
+import type { Report } from "./types.ts";
 import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
-export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; ALERT_URL?: string; SITES: Record<string, Site> }
+export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; ALERT_URL?: string; TIME_OFFSET?: number; SITES: Record<string, Site> }
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
@@ -43,7 +45,14 @@ function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]):
   }
   return true;
 }
-const MAX_BODY = 4000;
+const MAX_BODY = 4000, YEAR = 365;
+/** Up to 90 days come straight from the events; the year comes from the daily totals. */
+async function anyReport(env: Env, ids: string[], days: number, offset: number, now: number): Promise<Report> {
+  const own = Number(env.TIME_OFFSET ?? 0);
+  if (days === YEAR) return yearReport(env.DB, ids, Object.fromEntries(ids.map(id => [id, new URL(originOf(env.SITES[id]!)).host])), own, now);
+  const r = await report(env.DB, ids, days, offset, now);
+  return days === 1 ? r : { ...r, lastYear: await lastYear(env.DB, ids, r.from, now, own) };
+}
 /** Private dashboard API. Everything except signing in needs the session cookie. */
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
   const secret = env.DASHBOARD_PASSWORD, now = Date.now(), route = request.method + " " + url.pathname;
@@ -58,8 +67,8 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   // A shared link opens one read-only report. Its secret comes in a header, so it stays out of logs.
   if (route === "GET /api/shared") {
     const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
-    if (!goodRange(days, offset)) return json({ error: "bad_range" }, 400);
-    const found = await sharedReport(env.DB, request.headers.get("x-share") || "", id => Object.hasOwn(env.SITES, id) ? withParts(env.SITES, id) : [], days, offset, now);
+    if (!goodRange(days, offset, true)) return json({ error: "bad_range" }, 400);
+    const found = await sharedReport(env.DB, request.headers.get("x-share") || "", id => Object.hasOwn(env.SITES, id) ? withParts(env.SITES, id) : [], ids => anyReport(env, ids, days, offset, now));
     return found ? json({ ...found, site: new URL(originOf(env.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
   }
   if (!await signedIn(secret, request.headers.get("cookie"), now)) return json({ error: "signed_out" }, 401);
@@ -71,18 +80,20 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (route === "GET /api/live") return json(await live(env.DB, ids, now));
   if (route === "GET /api/alerts") return json(await alerts(env.DB, ids));
   if (route === "GET /api/shares") return json((await env.DB.prepare("SELECT digest AS id, name, created FROM shares WHERE site_id = ? ORDER BY created DESC").bind(site).all()).results);
+  if (route === "GET /api/notes") return json(await notes(env.DB, site));
+  if (route === "DELETE /api/notes") { await env.DB.prepare("DELETE FROM notes WHERE site_id = ? AND id = ?").bind(site, id).run(); return json({ ok: true }); }
   if (route === "DELETE /api/shares") { await env.DB.prepare("DELETE FROM shares WHERE site_id = ? AND digest = ?").bind(site, id).run(); return json({ ok: true }); }
   if (route === "DELETE /api/goals") { await env.DB.prepare("DELETE FROM goals WHERE site_id = ? AND id = ?").bind(site, id).run(); return json({ ok: true }); }
-  if (route === "POST /api/goals" || route === "POST /api/shares") {
+  if (route === "POST /api/goals" || route === "POST /api/shares" || route === "POST /api/notes") {
     const raw = await request.text(); let body: unknown; try { body = raw.length <= MAX_BODY ? JSON.parse(raw) : null; } catch { body = null; }
-    const made = route === "POST /api/goals" ? await addGoal(env.DB, site, body) : await addShare(env.DB, site, body, now);
+    const made = route === "POST /api/goals" ? await addGoal(env.DB, site, body) : route === "POST /api/notes" ? await addNote(env.DB, site, body) : await addShare(env.DB, site, body, now);
     return "error" in made ? json(made, 400) : json(made);
   }
   if (request.method === "GET" && ["report", "insights", "games", "goals", "page"].includes(url.pathname.slice(5))) {
-    if (!goodRange(days, offset)) return json({ error: "bad_range" }, 400);
-    if (route === "GET /api/report") return json(await report(env.DB, ids, days, offset, now));
+    if (!goodRange(days, offset, route === "GET /api/report")) return json({ error: "bad_range" }, 400);
+    if (route === "GET /api/report") return json(await anyReport(env, ids, days, offset, now));
     const from = periodStart(days, offset, now);
-    if (route === "GET /api/insights") return json(await insights(env.DB, ids, from, now));
+    if (route === "GET /api/insights") return json(await insights(env.DB, ids, from, now, offset));
     if (route === "GET /api/games") return json(await games(env.DB, ids, from, now));
     if (route === "GET /api/goals") return json(await goals(env.DB, ids, from, now));
     const page = await onePage(env.DB, env.SITES, ids, url.searchParams.get("name") || "", from, now);
@@ -90,7 +101,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   }
   return json({ error: "not_found" }, 404);
 }
-const goodRange = (days: number, offset: number) => RANGES.includes(days) && Number.isInteger(offset) && Math.abs(offset) <= 840;
+const goodRange = (days: number, offset: number, year = false) => (RANGES.includes(days) || (year && days === YEAR)) && Number.isInteger(offset) && Math.abs(offset) <= 840;
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("origin") || ""; const cors = corsHeaders(origin, env); const url = new URL(request.url);
@@ -131,6 +142,7 @@ export default {
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
     // The clean-up comes first, so a failing check can never keep city data longer than promised.
     if (new Date(event.scheduledTime).getUTCHours() === 3) await forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
+    await rollUp(env.DB, Object.keys(env.SITES), Number(env.TIME_OFFSET ?? 0), event.scheduledTime);
     for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") await check(env, withParts(env.SITES, id), event.scheduledTime);
   },
   queue: (batch: MessageBatch<EventBatchMessage>, env: Env) => consume(batch, env),

@@ -9,7 +9,7 @@ const speed = (ms: number | null) => ms === null ? "–" : `${(ms / 1000).toFixe
 const PageLink = ({ name }: { name: string }) => <a href={pageLink(name)}>{name}</a>;
 
 export function PagesView({ site, days, r, onError }: ViewProps) {
-  const [text, setText] = useState(""), [chosen, setChosen] = useState<string>(), { data } = useApi<Insights>("insights?" + query(site, days), onError);
+  const [text, setText] = useState(""), [chosen, setChosen] = useState<string>(), { data } = useApi<Insights>("insights?" + query(site, Math.min(days, 90)), onError);
   const groups = useMemo(() => categories(r.pages), [r]), category = groups.some(g => g.key === chosen) ? chosen : undefined, reading = useMemo(() => new Map(data?.pages.map(p => [p.name, p])), [data]);
   const shown = r.pages.filter(p => inCategory(p.name, category) && matches(p.name, text)), views = shown.reduce((a, p) => a + p.n, 0), narrowed = category !== undefined || text.trim() !== "";
   return <><p className="lede">Open a page to see its heatmap, how far people read, and where they go next.</p>
@@ -18,7 +18,7 @@ export function PagesView({ site, days, r, onError }: ViewProps) {
       <p className="sum" role="status">{narrowed && shown.length > 0 && <><b>{num.format(views)}</b> {views === 1 ? "view" : "views"} on {num.format(shown.length)} {shown.length === 1 ? "page" : "pages"}, {share(views, r.totals.views)} of all views</>}</p></div>
     {shown.length === 0 ? <Empty>{narrowed ? "No page matches. Try a shorter word or choose All." : "No page views in this period."}</Empty>
       : <Table key={category + text} first="Page" rows={shown} limit={20} label={p => <PageLink name={p.name} />} columns={[{ head: "Views", cell: p => <b>{num.format(p.n)}</b> }, { head: "Visits", cell: p => num.format(p.visits), wide: true }, { head: "Time", cell: p => length(reading.get(p.name)?.seconds ?? null), wide: true }, { head: "Read ¾", cell: p => pct(reading.get(p.name)?.most ?? null) }]} />}
-    <div className="cols two"><Ranked title="First page of the visit" unit="Visits" items={linked(r.entries)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Actions" unit="Times" items={plain(r.events)} limit={8} empty="Games report starts, finishes and shares here. To count something else, call klixbait.track(&quot;signup&quot;) on your site." /></div></>;
+    <div className="cols"><Ranked title="First page of the visit" unit="Visits" items={linked(r.entries)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Last page of the visit" unit="Visits" items={linked(r.exits)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Actions" unit="Times" items={plain(r.events)} limit={8} empty="Games report starts, finishes and shares here. To count something else, call klixbait.track(&quot;signup&quot;) on your site." /></div></>;
 }
 
 export function GamesView({ site, days, onError }: ViewProps) {
@@ -67,17 +67,18 @@ export function AudienceView({ r }: ViewProps) {
 }
 
 export function CompareView({ site, days, r, onError }: ViewProps) {
-  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), [by, setBy] = useState<"sections" | "authors" | "folders">("sections");
+  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), [by, setBy] = useState<"sections" | "authors" | "ages" | "folders">("sections");
   const folders = useMemo((): Group[] => {
     const reading = new Map(data?.pages.map(p => [p.name, p]));
     return categories(r.pages).map(c => { const all = r.pages.filter(p => inCategory(p.name, c.key)), read = all.flatMap(p => reading.get(p.name) ?? []), n = read.reduce((a, p) => a + p.n, 0), mean = (k: "scroll" | "most" | "seconds") => n ? read.reduce((a, p) => a + (p[k] ?? 0) * p.n, 0) / n : null; return { name: c.label, pages: all.length, n: c.n, visits: 0, scroll: mean("scroll"), most: mean("most"), seconds: mean("seconds") }; });
   }, [data, r]);
   if (!data) return <Waiting error={error} retry={reload} what="your groups" />;
-  const rows = by === "folders" ? folders : data[by], best = rows.filter(g => g.most !== null && g.n >= 30).sort((a, b) => b.most! - a.most!)[0];
-  return <><Choice label="Compare by" value={by} onChange={setBy} options={[["sections", "Sections"], ["authors", "Authors"], ["folders", "Folders"]]} />
-    {rows.length === 0 ? <Empty>{by === "folders" ? "No two pages share a folder yet." : `No ${by} seen yet. They come from the details your articles give search engines, starting with the next visit.`}</Empty> : <>
+  const rows = by === "folders" ? folders : data[by], best = by === "ages" ? undefined : rows.filter(g => g.most !== null && g.n >= 30).sort((a, b) => b.most! - a.most!)[0];
+  return <><Choice label="Compare by" value={by} onChange={setBy} options={[["sections", "Sections"], ["authors", "Authors"], ["ages", "Age"], ["folders", "Folders"]]} />
+    {rows.length === 0 ? <Empty>{by === "folders" ? "No two pages share a folder yet." : `No ${by === "ages" ? "publish dates" : by} seen yet. They come from the details your articles give search engines, starting with the next visit.`}</Empty> : <>
       {best && rows.length > 1 && <p className="lede"><b>{best.name}</b> holds readers best: {pct(best.most)} get three quarters of the way down.</p>}
-      <Table first={by === "authors" ? "Author" : by === "sections" ? "Section" : "Folder"} rows={rows} label={g => g.name} columns={[{ head: "Views", cell: g => <b>{num.format(g.n)}</b> }, { head: "Pages", cell: g => num.format(g.pages), wide: true }, { head: "Per page", cell: g => num.format(Math.round(g.n / g.pages)) }, { head: "Time", cell: g => length(g.seconds), wide: true }, { head: "Read ¾", cell: g => pct(g.most) }]} /></>}
+      {by === "ages" && <p className="lede"><b>{share(rows.slice(0, 2).filter(g => g.name === "First day" || g.name === "First week").reduce((a, g) => a + g.n, 0), rows.reduce((a, g) => a + g.n, 0))}</b> of dated views come in an article's first week.</p>}
+      <Table first={by === "authors" ? "Author" : by === "sections" ? "Section" : by === "ages" ? "Age when read" : "Folder"} rows={rows} label={g => g.name} columns={[{ head: "Views", cell: g => <b>{num.format(g.n)}</b> }, { head: "Pages", cell: g => num.format(g.pages), wide: true }, { head: "Per page", cell: g => num.format(Math.round(g.n / g.pages)) }, { head: "Time", cell: g => length(g.seconds), wide: true }, { head: "Read ¾", cell: g => pct(g.most) }]} /></>}
     <p className="foot">"Read ¾" is the share of views that got at least three quarters of the way down the page.</p></>;
 }
 
@@ -89,6 +90,8 @@ export function HealthView({ site, days, alerts, onError }: ViewProps & { alerts
     {!data ? <Waiting error={error} retry={reload} what="speed and links" /> : <>
       <Section title="Loading speed" note={all === null ? undefined : `Three in four views show their main content within ${speed(all)}. ${all <= 2500 ? "Google calls that good." : all <= 4000 ? "Google's mark for good is 2.5 s." : "That is slow: Google's mark for good is 2.5 s."}`}>
         {!slow?.length ? <Empty>Not enough views measured yet. A page is listed after five.</Empty> : <Table first="Slowest pages" rows={slow} limit={8} label={p => <PageLink name={p.name} />} columns={[{ head: "Loads in", cell: p => <b className={p.lcp! > 4000 ? "bad" : p.lcp! > 2500 ? "fair" : "good"}>{speed(p.lcp)}</b> }, { head: "Views measured", cell: p => num.format(p.timed), wide: true }]} />}</Section>
+      <Section title="Taps that go wrong" note="Quick repeated taps on one spot, and taps on something that looks like a button but does nothing.">
+        {!data.stuck.length ? <Empty>None seen in this period.</Empty> : <Table first="Page" rows={data.stuck} limit={8} label={p => <PageLink name={p.name} />} columns={[{ head: "Repeated", cell: p => <b>{num.format(p.rage)}</b> }, { head: "Did nothing", cell: p => <b>{num.format(p.dead)}</b> }, { head: "Views", cell: p => num.format(p.views), wide: true }]} />}</Section>
       <Section title="Broken links" note="Addresses people opened that don't exist.">
         {!data.missing.length ? <Empty>None found in this period.</Empty> : <Table first="Address" rows={data.missing} limit={10} label={m => <>{m.name}<small>{m.source ? `Linked from ${m.source}` : "Typed in, or the link's page is unknown"}</small></>} columns={[{ head: "Times", cell: m => <b>{num.format(m.n)}</b> }, { head: "Last", cell: m => ago(Date.now() - m.at), wide: true }]} />}</Section></>}</>;
 }

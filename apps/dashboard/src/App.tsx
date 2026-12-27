@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Activity, ChartNoAxesColumn, ChevronsUpDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Radio, Route, Scale, Share2, Sun, Target, Users } from "lucide-react";
-import { api, ApiError, getSites, minutesEast, SAMPLE, useApi, useReport, type Alert, type Report, type Shared, type Site } from "./data";
+import { api, ApiError, getSites, minutesEast, SAMPLE, useApi, useReport, type Alert, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
-import { shownSeries, Trend, type Metric } from "./Trend";
-import { Change, Choice, length, linked, num, places, plain, problem, Ranked, Section, sources, Waiting } from "./ui";
+import { shownNotes, shownSeries, Trend, type Metric } from "./Trend";
+import { Notes } from "./Notes";
+import { Change, Choice, length, linked, num, places, plain, problem, Ranked, Section, share, sources, Waiting } from "./ui";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
 import PageView from "./PageView";
 import logo from "/icon.svg";
@@ -16,7 +17,10 @@ const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtim
 const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and who does it", sources: "Where visits come from, with AI assistants", audience: "Countries, devices and browsers", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
 const GROUPS: View[][] = [["overview", "realtime"], ["pages", "games", "goals"], ["sources", "audience", "compare"], ["health", "sharing"]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
-const RANGES = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const;
+const SHORT = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const, RANGES = [...SHORT, [365, "12 months"]] as const;
+/** Reading details are kept for 90 days, so only views built on visits offer the year. */
+const YEAR_VIEWS: View[] = ["overview", "pages", "sources", "audience"];
+const periodName = (days: number) => days === 1 ? "24 hours" : days === 365 ? "12 months" : `${days} days`;
 type Place = { view: View; page?: string; share?: string };
 function here(): Place {
   const h = location.hash.slice(1); if (h.startsWith("share=")) return { view: "overview", share: h.slice(6) };
@@ -25,20 +29,21 @@ function here(): Place {
 }
 
 /** `site` is missing in a shared report, which has no live map and no links to the rest. */
-function Overview({ r, days, site }: { r: Report; days: number; site?: Site }) {
+function Overview({ r, days, site, onError }: { r: Report; days: number; site?: Site; onError?(code: string): void }) {
   const [metric, setMetric] = useState<Metric>("visits"), t = r.totals, was = r.previous, { began } = shownSeries(r);
   const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, day = (x: number) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(x);
   return <>
     <section className={"sky" + (site ? "" : " alone")}>
-      <div className="headline"><h2>Visits</h2><strong>{num.format(t.visits)}</strong><p><Change now={t.visits} before={was.visits} />{was.visits ? `against the ${days === 1 ? "24 hours" : `${days} days`} before` : began ? `since tracking started on ${day(began)}` : `in the last ${days === 1 ? "24 hours" : `${days} days`}`}</p></div>
+      <div className="headline"><h2>Visits</h2><strong>{num.format(t.visits)}</strong><p><Change now={t.visits} before={was.visits} />{was.visits ? `against ${days === 365 ? "the year" : `the ${periodName(days)}`} before` : began ? `since tracking started on ${day(began)}` : `in the last ${periodName(days)}`}</p>{r.lastYear && <p><Change now={t.visits} before={r.lastYear.visits} />against the same days last year</p>}</div>
       {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
     </section>
     <dl className="figures">
       <div><dt>Page views</dt><dd>{num.format(t.views)}<Change now={t.views} before={was.views} /></dd></div>
       <div><dt>Pages per visit</dt><dd>{perVisit === null ? "–" : perVisit.toFixed(1)}<Change now={perVisit} before={before} /></dd></div>
       <div title="From the first to the last page opened. Visits with one page are left out."><dt>Time on site</dt><dd>{length(t.seconds)}<Change now={t.seconds} before={was.seconds} /></dd></div>
+      <div title="Visits that opened one page and did nothing else we count, such as start a game. For a story people came to read, that can be fine."><dt>Bounce rate</dt><dd>{share(t.bounces, t.visits)}{was.visits > 0 && <small className="was">was {share(was.bounces, was.visits)}</small>}</dd></div>
     </dl>
-    <Section title={days === 1 ? "Hour by hour" : "Day by day"} aside={<Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} />}><Trend report={r} metric={metric} /></Section>
+    <Section title={r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"} aside={<Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} />}>{site ? <NotedTrend r={r} metric={metric} site={site.id} onError={onError} /> : <Trend report={r} metric={metric} />}</Section>
     <div className="cols">
       <Ranked title="Top pages" unit="Views" items={(site ? linked : plain)(r.pages).slice(0, 7)} more={site && ["#pages", "All pages and heatmaps"]} empty="No page views in this period." />
       <Ranked title="Top sources" unit="Visits" items={sources(r).slice(0, 7)} total={t.visits} more={site && ["#sources", "All sources"]} empty="No visits in this period." />
@@ -48,6 +53,10 @@ function Overview({ r, days, site }: { r: Report; days: number; site?: Site }) {
   </>;
 }
 
+function NotedTrend({ r, metric, site, onError }: { r: Report; metric: Metric; site: string; onError?(code: string): void }) {
+  const { data, reload } = useApi<Note[]>("notes?site=" + encodeURIComponent(site), onError), notes = useMemo(() => shownNotes(data ?? [], r), [data, r]);
+  return <><Trend report={r} metric={metric} notes={notes} />{r.unit !== "hour" && <Notes site={site} notes={notes} reload={reload} />}</>;
+}
 function Install({ site }: { site: Site }) {
   const code = `<script defer src="${location.origin}/k.js" data-site="${site.id}"></script>`; const [copied, setCopied] = useState(false);
   return <div className="notice install"><h2>No visits yet for {site.name}</h2><p>Add this line inside the head of every page. Visits show up here within a few seconds.</p><pre>{code}</pre><button className="primary" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy"}</button></div>;
@@ -72,9 +81,9 @@ function SharedReport({ secret }: { secret: string }) {
 }
 
 function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: string): void; onSignOut(): void }) {
-  const [place, setPlace] = useState(here), [days, chooseDays] = useState(() => RANGES.find(([d]) => String(d) === recall("days"))?.[0] as number ?? 30), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
+  const [place, setPlace] = useState(here), [chosen, chooseDays] = useState(() => RANGES.find(([d]) => String(d) === recall("days"))?.[0] as number ?? 30), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
   const setDays = (d: number) => { remember("days", String(d)); chooseDays(d); }, setSiteId = (id: string) => { remember("site", id); chooseSite(id); if (place.page) location.hash = "pages"; };
-  const site = sites.find(s => s.id === siteId)!, { view, page } = place;
+  const site = sites.find(s => s.id === siteId)!, { view, page } = place, year = YEAR_VIEWS.includes(view) && page === undefined, days = chosen === 365 && !year ? 90 : chosen;
   useEffect(() => { const f = () => { setPlace(here()); scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const { report, stale, error, retry } = useReport(siteId, days, onError), { data: alerts } = useApi<Alert[]>("alerts?site=" + encodeURIComponent(siteId), onError);
   const newest = alerts?.[0]?.at ?? 0, [seen, setSeen] = useState(() => Number(recall("alerts")) || 0), fresh = newest > seen;
@@ -90,7 +99,7 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
     if (never || (!SAMPLE && !r.totals.visits && !r.previous.visits && view === "overview")) return <Install site={site} />;
     switch (view) {
       case "pages": return <PagesView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
-      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Overview r={r} days={days} site={site} />;
+      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Overview r={r} days={days} site={site} onError={onError} />;
     }
   };
   return <div className="app">
@@ -101,7 +110,7 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
     </header>
     <nav className="bar" aria-label="Reports">{BAR.map(v => link(v, v === view || (v === "more" && !BAR.includes(view))))}</nav>
     <main className="main" aria-busy={!report}>
-      <div className="title"><h1>{VIEWS[view]}</h1>{view !== "more" && view !== "sharing" && <Choice label="Period" value={days} onChange={setDays} options={RANGES} />}</div>
+      <div className="title"><h1>{VIEWS[view]}</h1>{view !== "more" && view !== "sharing" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>
       <div className={report || !r ? undefined : "stale"}>{body()}</div>
     </main>
   </div>;
