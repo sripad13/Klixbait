@@ -3,6 +3,7 @@ import { Bell, CalendarDays, Search, TrendingDown, TrendingUp, Unplug, X } from 
 import { api, ApiError, query, SAMPLE, useApi, type Alert, type Games, type GoalResult, type Group, type Insights, type Report, type Share } from "./data";
 import { categories, gameName, inCategory, matches } from "./pages";
 import { PageName, useLabel } from "./PageName";
+import { DeviceAlerts, Readers, SuspectedBots } from "./signals";
 import { ago, Choice, devices, Empty, Figures, kinds, length, linked, num, pageLink, places, plain, problem, Ranked, Section, share, short, sourceLabel, sources, Table, Waiting } from "./ui";
 export type ViewProps = { site: string; days: number; r: Report; onError(code: string): void };
 const pct = (v: number | null) => v === null ? "–" : `${Math.round(v * 100)}%`;
@@ -62,10 +63,11 @@ export function SourcesView({ r }: ViewProps) {
   return <><div className="cols two"><Ranked title="Kinds of source" unit="Visits" items={kinds(r)} total={v} empty="No visits in this period." /><Ranked title={n ? `AI assistants sent ${share(n, v)} of visits` : "AI assistants"} unit="Visits" items={plain(ai)} empty="No one has arrived from an AI assistant in this period. Being quoted without a click can't be seen from your site." /></div>
     <div className="cols two"><Ranked title="All sources" unit="Visits" items={sources(r)} total={v} limit={15} empty="No visits in this period." /><Ranked title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div></>;
 }
-export function AudienceView({ r }: ViewProps) {
+export function AudienceView({ r, site, days, onError }: ViewProps) {
   const v = r.totals.visits;
   return <><div className="cols two"><Ranked title="Countries" unit="Visits" items={places(r)} total={v} limit={15} empty="No locations in this period." /><div><Ranked title="Devices" unit="Visits" items={devices(r)} total={v} empty="No devices in this period." /><Ranked title="Browsers" unit="Visits" items={plain(r.browsers)} total={v} empty="No browsers in this period." /></div></div>
-    <p className="foot">Kliqbaits doesn't store IP addresses. City is kept for 24 hours for the live map, then deleted; only the country stays.</p></>;
+    <p className="foot">Kliqbaits doesn't store IP addresses. City is kept for 24 hours for the live map, then deleted; only the country stays.</p>
+    <Readers r={r} /><SuspectedBots site={site} days={days} onError={onError} /></>;
 }
 
 export function CompareView({ site, days, r, onError }: ViewProps) {
@@ -87,7 +89,7 @@ export function CompareView({ site, days, r, onError }: ViewProps) {
 const ALERT_ICON: Record<string, typeof Bell> = { silent: Unplug, drop: TrendingDown, rise: TrendingUp, week: CalendarDays };
 export function HealthView({ site, days, alerts, onError }: ViewProps & { alerts?: Alert[] }) {
   const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), slow = data?.pages.filter(p => p.lcp !== null && p.timed >= 5).sort((a, b) => b.lcp! - a.lcp!), all = data?.speed.lcp ?? null;
-  return <><Section title="Alerts" note="Checked every hour: a site going quiet, a page taking off, and a summary each Monday.">
+  return <><Section title="Alerts" note="Checked every hour: a site going quiet, a page taking off, and a summary each Monday."><DeviceAlerts />
       {!alerts?.length ? <Empty>Nothing to report. Alerts start once there is a week of visits to compare with.</Empty> : <ul className="alerts">{alerts.slice(0, 12).map(a => { const Icon = ALERT_ICON[a.kind] ?? Bell; return <li key={a.id} className={a.kind}><Icon /><div><strong>{a.title}</strong><p>{a.detail}</p></div><small>{ago(Date.now() - a.at)}</small></li>; })}</ul>}</Section>
     {!data ? <Waiting error={error} retry={reload} what="speed and links" /> : <>
       <Section title="Loading speed" note={all === null ? undefined : `Three in four views show their main content within ${speed(all)}. ${all <= 2500 ? "Google calls that good." : all <= 4000 ? "Google's mark for good is 2.5 s." : "That is slow: Google's mark for good is 2.5 s."}`}>

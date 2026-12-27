@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, ChartNoAxesColumn, ChevronDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Radio, Route, Scale, Share2, Sun, Target, Users } from "lucide-react";
+import { Activity, ChartNoAxesColumn, ChevronDown, Ellipsis, FileText, Gamepad2, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Share2, Sun, Target, Users } from "lucide-react";
 import { api, ApiError, getSites, minutesEast, SAMPLE, useApi, useReport, type Alert, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
 import { shownNotes, shownSeries, Trend, type Metric } from "./Trend";
@@ -8,25 +8,27 @@ import { Change, Choice, length, num, pageLink, places, plain, problem, Ranked, 
 import { Panels } from "./Panels";
 import { Titles, useLabel } from "./PageName";
 import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView, SharingView, SourcesView } from "./views";
+import { SearchView, StoriesView } from "./signals";
 import PageView from "./PageView";
 import logo from "/icon.svg";
 
 const Live = lazy(() => import("./Live"));
 const Realtime = lazy(() => import("./realtime/Realtime"));
-const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", games: "Games", goals: "Goals", sources: "Sources", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", more: "More" } as const;
+const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", stories: "Stories", games: "Games", goals: "Goals", sources: "Sources", search: "Search", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", more: "More" } as const;
 type View = keyof typeof VIEWS;
-const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, more: Ellipsis };
-const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", audience: "Countries, devices and browsers", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
-const NAV: View[] = ["overview", "realtime", "pages", "games", "goals", "sources", "audience", "compare", "health", "sharing"], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
+const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, stories: Newspaper, search: Search, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, more: Ellipsis };
+const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", stories: "How each new story starts, against your usual", search: "What people search for on Google before they open your pages", audience: "Countries, devices, returning readers and suspected bots", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor" };
+const NAV: View[] = ["overview", "realtime", "pages", "stories", "games", "goals", "sources", "search", "audience", "compare", "health", "sharing"], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
 const SHORT = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const, RANGES = [...SHORT, [365, "12 months"]] as const;
 /** Reading details are kept for 90 days, so only views built on visits offer the year. */
 const YEAR_VIEWS: View[] = ["overview", "pages", "sources", "audience"];
 const periodName = (days: number) => days === 1 ? "24 hours" : days === 365 ? "12 months" : `${days} days`;
-type Place = { view: View; page?: string; share?: string };
+type Place = { view: View; part?: string; page?: string; share?: string };
 function here(): Place {
   const h = location.hash.slice(1); if (h.startsWith("share=")) return { view: "overview", share: h.slice(6) };
   if (h.startsWith("page=")) try { return { view: "pages", page: decodeURIComponent(h.slice(5)) }; } catch { /* not a page */ }
+  if (h === "bots") return { view: "audience", part: "bots" };
   return { view: Object.hasOwn(VIEWS, h) ? h as View : OLD[h] ?? "overview" };
 }
 
@@ -86,22 +88,24 @@ function Shell({ sites, onError, onSignOut }: { sites: Site[]; onError(code: str
   const [place, setPlace] = useState(here), [chosen, chooseDays] = useState(() => RANGES.find(([d]) => String(d) === recall("days"))?.[0] as number ?? 30), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
   const setDays = (d: number) => { remember("days", String(d)); chooseDays(d); }, setSiteId = (id: string) => { remember("site", id); chooseSite(id); if (place.page) location.hash = "pages"; };
   const site = sites.find(s => s.id === siteId)!, { view, page } = place, year = YEAR_VIEWS.includes(view) && page === undefined, days = chosen === 365 && !year ? 90 : chosen;
-  useEffect(() => { const f = () => { setPlace(here()); scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  useEffect(() => { const f = () => { const p = here(); setPlace(p); if (!p.part) scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const { report, stale, error, retry } = useReport(siteId, days, onError), { data: alerts } = useApi<Alert[]>("alerts?site=" + encodeURIComponent(siteId), onError);
   const newest = alerts?.[0]?.at ?? 0, [seen, setSeen] = useState(() => Number(recall("alerts")) || 0), fresh = newest > seen;
   useEffect(() => { if (view === "health" && newest > seen) { remember("alerts", String(newest)); setSeen(newest); } }, [view, newest, seen]);
+  // The section grows into place as its figures load, so the page follows it for a moment.
+  useEffect(() => { if (!place.part || !report) return; const go = () => document.getElementById(place.part!)?.scrollIntoView(); go(); const t = [200, 700].map(ms => setTimeout(go, ms)); return () => t.forEach(clearTimeout); }, [place, !report]);
   const never = useMemo(() => !SAMPLE && days === 90 && report && !report.totals.visits && !report.previous.visits, [report, days]);
   const r = report ?? stale, titles = useMemo(() => new Map(r?.pages.map(p => [p.name, p.title])), [r]);
   if (view === "realtime") return <Suspense fallback={<div className="loading">Loading the map</div>}><Realtime site={site.name} siteId={site.id} onBack={() => { location.hash = "overview"; }} onError={onError} /></Suspense>;
   const link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
   const props = { site: siteId, days, r: r!, onError }, body = () => {
-    if (view === "more") return <ul className="more-list">{(["goals", "sources", "audience", "compare", "health", "sharing"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
+    if (view === "more") return <ul className="more-list">{(["stories", "goals", "sources", "search", "audience", "compare", "health", "sharing"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
     if (view === "sharing") return <SharingView {...props} />;
     if (page !== undefined) return <PageView key={siteId + page} site={siteId} days={days} name={page} onError={onError} period={<Choice label="Period" value={days} onChange={setDays} options={SHORT} />} />;
     if (!r) return <Waiting error={error} retry={retry} what="your report" />;
     if (never || (!SAMPLE && !r.totals.visits && !r.previous.visits && view === "overview")) return <Install site={site} />;
     switch (view) {
-      case "pages": return <PagesView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
+      case "pages": return <PagesView {...props} />; case "stories": return <StoriesView {...props} />; case "search": return <SearchView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
       case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} days={days} alerts={alerts} onError={onError} />;
     }
   };

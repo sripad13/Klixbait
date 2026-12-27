@@ -1,9 +1,9 @@
 import type { Env, Site } from "./index.ts";
 import { originOf } from "./index.ts";
-import { PAGE, report, SITES } from "./report.ts";
+import { HUMAN, PAGE, report, SITES } from "./report.ts";
 import type { Alert, Games, Goal, GoalResult, Insights, PageDetail, Report, Shared } from "./types.ts";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-const VIEWS = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3`;
+const VIEWS = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN}`;
 const LEFT = `FROM leaves WHERE ${SITES} AND at >= ?2 AND at <= ?3`;
 type Row = Record<string, unknown>;
 const runner = (db: D1Database, sites: string[], from: number, to: number) => (sql: string, ...more: unknown[]) => db.prepare(sql).bind(JSON.stringify(sites), from, to, ...more);
@@ -89,9 +89,9 @@ export async function onePage(db: D1Database, all: Record<string, Site>, sites: 
   const site = host ? sites.slice(1).find(s => new URL(originOf(all[s]!)).host === host) : sites[0]; if (!site) return undefined;
   const at = (sql: string) => db.prepare(sql).bind(site, from, to, path);
   const mine = "FROM leaves WHERE site_id = ?1 AND path = ?4 AND at >= ?2 AND at <= ?3";
-  const steps = `WITH s AS (SELECT path, session_id, lag(path) OVER w AS before, lead(path) OVER w AS after FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND event_type = 'pageview' WINDOW w AS (PARTITION BY session_id ORDER BY client_ts, event_id)) `;
+  const steps = `WITH s AS (SELECT path, session_id, lag(path) OVER w AS before, lead(path) OVER w AS after FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview' WINDOW w AS (PARTITION BY session_id ORDER BY client_ts, event_id)) `;
   const res = await db.batch<Row>([
-    at("SELECT count(*) AS views, count(DISTINCT session_id) AS visits, max(page_title) AS title FROM events WHERE site_id = ?1 AND path = ?4 AND received_at >= ?2 AND received_at <= ?3 AND event_type = 'pageview'"),
+    at(`SELECT count(*) AS views, count(DISTINCT session_id) AS visits, max(page_title) AS title FROM events WHERE site_id = ?1 AND path = ?4 AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} AND event_type = 'pageview'`),
     at(`SELECT device, scroll, count(*) AS n, sum(seconds) AS seconds ${mine} GROUP BY 1, 2`),
     at(`SELECT device, taps, rage, dead ${mine} AND (taps IS NOT NULL OR rage IS NOT NULL OR dead IS NOT NULL) ORDER BY at DESC LIMIT 2000`),
     at(`${steps}SELECT before AS name, count(*) AS n FROM s WHERE path = ?4 AND before IS NOT ?4 GROUP BY 1 ORDER BY n DESC, name LIMIT 12`),

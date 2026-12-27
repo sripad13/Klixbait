@@ -1,7 +1,7 @@
 // Invented data in the same shape as the API, used only by the sample build.
 import { useEffect, useState } from "react";
 
-import type { Alert, Games, GoalResult, Group, Insights, LiveVisitor as Visitor, Note, PageDetail, Report, Share } from "../../ingest/src/types";
+import type { Alert, Games, GoalResult, Group, Insights, LiveVisitor as Visitor, Note, PageDetail, Report, SearchWords, Share, Story, Bots } from "../../ingest/src/types";
 const WINDOW_MS = 10 * 60_000;
 
 const CITIES: [string, string, number, number, string, number][] = [
@@ -98,6 +98,7 @@ export function sampleReport(days: number): Report {
     countries: share(visits, [["IN", .29], ["GB", .21], ["US", .16], ["NG", .09], ["KE", .045], ["ZA", .038], ["AE", .033], ["AU", .028], ["ES", .024], ["BR", .02], ["SG", .015], ["DE", .013]]),
     devices: share(visits, [["mobile", .71], ["desktop", .26], ["tablet", .03]]),
     browsers: share(visits, [["Chrome", .58], ["Safari", .24], ["Samsung Internet", .07], ["Firefox", .05], ["Edge", .04], ["Opera", .02]]),
+    readers: share(visits, [["new", .43], ["same", .11], ["next", .09], ["week", .08], ["month", .04], ["longer", .02]]),
   };
 }
 
@@ -117,6 +118,18 @@ export function sampleData(path: string): unknown {
   if (what === "goals") return [{ id: "g1", name: "Newsletter sign-ups", kind: "event", target: "newsletter_signup", visits: r.totals.visits, reached: Math.round(r.totals.visits * .031), sources: [["Google", "search", .018], ["ChatGPT", "ai", .071], ["X", "social", .024], ["Direct", "direct", .052]].map(([name, kind, rate], i) => { const v = r.sources.find(s => s.name === name)!.n; return { name: name as string, kind: kind as string, visits: v, n: Math.round(v * (rate as number)) + i }; }).sort((a, b) => b.n - a.n) }, { id: "g2", name: "Played Solo Run", kind: "page", target: G + "solo-run/*", visits: r.totals.visits, reached: Math.round(r.totals.visits * .044), sources: [{ name: "Direct", kind: "direct", visits: 15000, n: 1510 }, { name: "Instagram", kind: "social", visits: 4100, n: 820 }] }] satisfies GoalResult[];
   if (what === "alerts") return [{ id: "a1", at: now - 42 * 60_000, kind: "rise", title: "A page is taking off", detail: "/man-united-transfer-news had 412 views in the last hour." }, { id: "a2", at: now - 30 * 3_600_000, kind: "drop", title: "games.thesportzine.com is much quieter than usual", detail: "61 views in 6 hours, against about 240 normally." }, { id: "a3", at: now - 6 * 86_400_000, kind: "week", title: "Your week", detail: "18,204 visits, 12% more than the week before. Most read: /fpl-tips-gw15. Biggest source: Google." }] satisfies Alert[];
   if (what === "notes") { const d = (n: number) => new Date(now - n * 86_400_000).toISOString().slice(0, 10); return [{ id: "n1", day: d(8), text: "New homepage" }, { id: "n2", day: d(1), text: "Transfer story shared by a fan page" }, { id: "n3", day: d(70), text: "Google core update" }] satisfies Note[]; }
+  if (what === "bots") { const n = Math.round(r.totals.visits * .092), part = (l: [string, number][]) => l.map(([name, p]) => ({ name, n: Math.round(n * p) })); return { visits: n, people: r.totals.visits, kinds: part([["network", .58], ["still", .31], ["auto", .11]]), networks: part([["Amazon", .21], ["Google Cloud", .12], ["DigitalOcean", .09], ["Hetzner", .07], ["Alibaba", .05], ["OVH", .04]]), pages: part([["/", .38], ["/premier-league-table", .16], ["/fpl-tips-gw15", .11], ["/champions-league-fixtures", .08]]), countries: part([["US", .46], ["DE", .14], ["SG", .12], ["CN", .09], ["IE", .06]]), sources: [] } satisfies Bots; }
+  if (what === "stories") {
+    const grow = (total: number, k: number) => Array.from({ length: 25 }, (_, h) => Math.round(total * (1 - Math.exp(-h / k)) / (1 - Math.exp(-24 / k)))), usual = grow(2100, 9), H = 3_600_000;
+    const story = (name: string, ago: number, total: number, k: number, source: string, kind: string, most: number, seconds: number): Story => { const age = Math.min(24, ago), c = grow(total, k), h = Math.min(23, Math.floor(age)), at = (l: number[]) => l[h]! + (l[h + 1]! - l[h]!) * (age - h); return { name, title: TITLES[name] ?? null, start: now - ago * H, age, views: Math.round(at(c)), usual: at(usual), curve: c.slice(0, ago >= 24 ? 25 : h + 1), usualCurve: usual, source, kind, most, seconds }; };
+    return [story("/man-united-transfer-news", 5.4, 6900, 8, "Google", "search", .4, 77), story("/barcelona-injury-update", 9.2, 1450, 10, "X", "social", .44, 58), story("/fpl-tips-gw15", 31, 7800, 9, "Google", "search", .53, 128), story("/f1-abu-dhabi-qualifying", 52, 4100, 7, "Google", "search", .46, 114), story("/football/derby-preview", 80, 1230, 10, "Facebook", "social", .39, 91), story("/fpl-captain-picks", 101, 2190, 9, "Instagram", "social", .56, 102), story("/football/transfer-round-up", 126, 900, 11, "Direct", "direct", .33, 64)] satisfies Story[];
+  }
+  if (what === "search") {
+    const w = (name: string, clicks: number, rate: number, position: number) => ({ name, clicks: Math.round(clicks * days / 30), shown: Math.round(clicks / rate * days / 30), position }), day = (n: number) => new Date(now - n * 86_400_000).toISOString().slice(0, 10);
+    return { state: "ready", from: day(days + 2), to: day(3), total: w("", 31400, .046, 8.2), before: w("", 27100, .043, 8.9), discover: Math.round(18600 * days / 30), news: Math.round(2900 * days / 30),
+      words: [w("fpl tips gw15", 4120, .11, 2.3), w("man united transfer news", 3380, .061, 3.1), w("abu dhabi qualifying time", 2240, .092, 2.8), w("premier league table", 1310, .009, 9.4), w("barcelona injury news", 1190, .048, 4.6), w("fpl captain gw15", 980, .083, 3.4), w("ipl auction 2027 live", 940, .031, 6.8), w("who won the derby", 610, .019, 7.9), w("champions league fixtures", 540, .006, 11.2)],
+      pages: [w("/fpl-tips-gw15", 6900, .094, 2.9), w("/man-united-transfer-news", 5200, .058, 3.6), w("/f1-abu-dhabi-qualifying", 3900, .081, 3.1), w("/premier-league-table", 2100, .012, 9.1), w("/barcelona-injury-update", 1800, .046, 4.9)] } satisfies SearchWords;
+  }
   if (what === "shares") return [{ id: "s1", name: "Kit sponsor", created: now - 9 * 86_400_000 }] satisfies Share[];
   const name = q.get("name") || "/", page = r.pages.find(p => p.name === name) ?? r.pages[0]!;
   const seen = (n: number, bend: number) => ({ n, seconds: 128, reach: Array.from({ length: 101 }, (_, p) => Math.round((p < 14 ? 100 : 100 * (1 - ((p - 14) / 86) ** bend * .82)) * 10) / 10), taps: Array.from({ length: 420 }, (_, i) => { const at = [[-60, 900], [80, 3100], [0, 5200], [-90, 8600], [10, 9300]][i % 5]!; return [Math.round(at[0]! + Math.sin(i * 7.3) * 38), Math.round(at[1]! + Math.cos(i * 3.1) * 130)] as [number, number]; }), rage: Array.from({ length: 24 }, (_, i) => [Math.round(-60 + Math.sin(i * 5) * 14), Math.round(900 + Math.cos(i * 3) * 40)] as [number, number]), dead: Array.from({ length: 40 }, (_, i) => [Math.round(80 + Math.sin(i * 5) * 20), Math.round(3100 + Math.cos(i * 3) * 60)] as [number, number]) });

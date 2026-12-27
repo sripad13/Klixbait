@@ -10,7 +10,7 @@ const SITE = "https://a.example", GAMES = "https://games.a.example", SITES = { s
 const NOW = Date.UTC(2026, 11, 28, 3, 41), HOUR = 3_600_000, DAY = 24 * HOUR, FROM = NOW - 7 * DAY;
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => ({ results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) }),
