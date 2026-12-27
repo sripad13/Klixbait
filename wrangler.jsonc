@@ -19,7 +19,8 @@
   "build": { "command": "pnpm -w run build:site" },
   "assets": { "directory": "apps/dashboard/dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/health"] },
   "ratelimits": [{ "name": "LOGIN_LIMIT", "namespace_id": "4801", "simple": { "limit": 5, "period": 60 } }],
-  "triggers": { "crons": ["17 3 * * *", "41 * * * *"] },
+  // One timer for the hourly check and the daily clean-up: the free plan has 5 per account, and they are shared.
+  "triggers": { "crons": ["41 * * * *"] },
   "previews": { "vars": { "SITES": { "site_work": "https://work.falsewinger.com", "site_sportzine": "https://thesportzine.com", "site_games": { "origin": "https://games.thesportzine.com", "part_of": "site_sportzine" } } }, "queues": { "producers": [{ "binding": "EVENTS_QUEUE", "queue": "klixbait-events-preview" }] } },
   "d1_databases": [{ "binding": "DB", "database_name": "kliqbaits-events", "database_id": "fbb9dc43-fc18-4700-8403-91b6d968119f", "migrations_dir": "apps/ingest/migrations" }],
   "queues": {
