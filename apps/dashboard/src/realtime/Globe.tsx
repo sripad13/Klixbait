@@ -1,22 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { geoArea, geoCentroid, geoCircle, geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath, type GeoProjection } from "d3-geo";
-import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
-import { feature, mesh } from "topojson-client";
+import { geoCircle, geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath, type GeoProjection } from "d3-geo";
+import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
-import world from "world-atlas/countries-110m.json";
+import world from "world-atlas/land-110m.json";
 import { Avatar } from "./Avatar";
 import type { LiveVisitor } from "../data";
 export type Visitor = LiveVisitor & { place: string; lat: number; lng: number };
 
-const topo = world as unknown as Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
+const topo = world as unknown as Topology<{ land: GeometryCollection }>;
+// Land only, on purpose: the country shapes in world-atlas cut Jammu and Kashmir out of India.
 const LAND = feature(topo, topo.objects.land);
-const BORDERS = mesh(topo, topo.objects.countries, (a, b) => a !== b);
-// Label each country at the middle of its largest piece (so France is not pulled towards Guiana).
-const LABELS = (feature(topo, topo.objects.countries) as FeatureCollection<Polygon | MultiPolygon, { name: string }>).features.map(f => {
-  const parts = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
-  const [area, at] = parts.map(c => { const g = { type: "Polygon" as const, coordinates: c }; return [geoArea(g), geoCentroid(g)] as const; }).reduce((a, b) => b[0] > a[0] ? b : a);
-  return { name: f.properties.name, size: Math.sqrt(area), at };
-}).sort((a, b) => b.size - a.size);
 const GRID = geoGraticule10();
 const RAD = Math.PI / 180;
 export const MIN_ZOOM = 1, MAX_ZOOM = 10;
@@ -27,8 +20,8 @@ type View = { lng: number; lat: number; zoom: number };
 type Cluster = { key: string; lng: number; lat: number; visitors: Visitor[] };
 export type GlobeHandle = { flyTo(to: Partial<View>): void; zoomBy(f: number): void; reset(): void };
 const INK = {
-  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", border: "#b9c4f3", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34", text: "#3d4675", around: "rgba(246,247,255,.85)" },
-  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", border: "#2a3266", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3", text: "#dfe3ff", around: "rgba(42,50,102,.8)" },
+  light: { sea: ["#c9d3fc", "#b3c0f6", "#97a7ee"], flat: "#b7c3f7", grid: "rgba(255,255,255,.28)", land: "#f6f7ff", night: "rgba(36,40,120,.085)", rim: "rgba(255,255,255,.75)", halo: "112,130,240,.34" },
+  dark: { sea: ["#2a3266", "#1d2350", "#151a3d"], flat: "#1d2350", grid: "rgba(255,255,255,.06)", land: "#4a5594", night: "rgba(5,6,20,.2)", rim: "rgba(150,165,255,.35)", halo: "90,108,235,.3" },
 };
 const HOME: View = { lng: 20, lat: 22, zoom: 1 }, HOME_FLAT: View = { lng: 10, lat: 8, zoom: 1 };
 
@@ -119,26 +112,12 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
       ctx.fill();
       ctx.beginPath(); path(GRID); ctx.strokeStyle = ink.grid; ctx.lineWidth = 0.7; ctx.stroke();
       ctx.beginPath(); path(LAND); ctx.fillStyle = ink.land; ctx.fill();
-      ctx.beginPath(); path(BORDERS); ctx.strokeStyle = ink.border; ctx.lineWidth = 0.8; ctx.stroke();
       if (daylight) { // night side, in three steps of twilight
         const [slng, slat] = subsolar(Date.now()); const night: [number, number] = [wrap(slng + 180), -slat];
         ctx.fillStyle = ink.night;
         for (const r of [90, 84, 78]) { ctx.beginPath(); path(geoCircle().center(night).radius(r)()); ctx.fill(); }
       }
       if (!flat) { sphere(); ctx.strokeStyle = ink.rim; ctx.lineWidth = 1.5; ctx.stroke(); }
-      if (zoom >= 1.5) { // country names, biggest first, skipping any that would overlap
-        ctx.font = "500 11px Azetica, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = ink.text; ctx.strokeStyle = ink.around; ctx.lineWidth = 3; ctx.lineJoin = "round";
-        const taken = groups.current.map(c => proj([c.lng, c.lat])).filter(q => !!q).map(q => [q[0] - 22, q[1] - 22, q[0] + 22, q[1] + 22]);
-        for (const l of LABELS) {
-          if (l.size * scale < 34) break;
-          if (!flat && geoDistance(l.at, [lng, lat]) > 1.25) continue;
-          const q = proj(l.at); if (!q || q[0] < 0 || q[0] > w || q[1] < 0 || q[1] > h) continue;
-          const half = ctx.measureText(l.name).width / 2 + 3; const r = [q[0] - half, q[1] - 8, q[0] + half, q[1] + 8];
-          if (taken.some(t => r[0]! < t[2]! && r[2]! > t[0]! && r[1]! < t[3]! && r[3]! > t[1]!)) continue;
-          taken.push(r); ctx.strokeText(l.name, q[0], q[1]); ctx.fillText(l.name, q[0], q[1]);
-        }
-      }
       for (const c of groups.current) {
         const pin = pins.current.get(c.key); if (!pin) continue;
         const p = proj([c.lng, c.lat]), d = flat ? 0 : geoDistance([c.lng, c.lat], [lng, lat]);
