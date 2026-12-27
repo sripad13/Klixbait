@@ -1,5 +1,8 @@
 /** Klixbait browser tracker — privacy-first baseline. */
 export type KlixbaitOptions = { site: string; endpoint: string; debug?: boolean };
+/** What one page view was like, sent when it ends. It carries no session id. */
+type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; next?: string };
+const MAX_TAPS = 40;
 type EventPayload = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean> };
 const SESSION_KEY = "__klixbait_session";
 const SESSION_TTL = 30 * 60 * 1000;
@@ -44,16 +47,44 @@ function safeProperties(input?: Record<string, unknown>): Record<string, string 
   }
   return Object.keys(output).length ? output : undefined;
 }
+/** The byline from the page's schema.org data, which most news themes write for search engines. */
+function byline(): string | undefined {
+  type Node = { "@id"?: string; name?: unknown; author?: unknown; "@graph"?: Node[] };
+  for (const s of document.querySelectorAll('script[type="application/ld+json"]')) try {
+    const top = JSON.parse(s.textContent || "") as Node | Node[], nodes = Array.isArray(top) ? top : top["@graph"] ?? [top];
+    const by = nodes.map(n => n?.author).find(Boolean), one = (Array.isArray(by) ? by[0] : by) as Node | string | undefined;
+    const name = typeof one === "string" ? one : one?.name ?? nodes.find(n => n["@id"] && n["@id"] === one?.["@id"])?.name;
+    if (typeof name === "string" && name) return name.trim().slice(0, 80);
+  } catch { /* not valid JSON */ }
+  return undefined;
+}
+/** Byline and section, as the page declares them for search engines. Nothing is read from the visible text. */
+function pageInfo(): Record<string, string | boolean> | undefined {
+  const meta = (q: string) => document.querySelector(q)?.getAttribute("content")?.trim().slice(0, 80);
+  const out: Record<string, string | boolean> = {}, author = meta('meta[name="author"]') || byline(), section = meta('meta[property="article:section"]');
+  if (author) out.author = author; if (section) out.section = section;
+  if (gone()) out.missing = true;
+  return Object.keys(out).length ? out : undefined;
+}
+/** True on a "page not found" page. data-found on the script is for sites that serve real pages through theirs. */
+let found = false;
+function gone(): boolean {
+  const nav = performance.getEntriesByType?.("navigation")[0] as (PerformanceNavigationTiming & { responseStatus?: number }) | undefined;
+  return !found && (nav?.responseStatus === 404 || !!document.body?.classList.contains("error404"));
+}
 export class Klixbait {
+  private view?: Leave; private sent = ""; private shownAt = 0; private shown = 0; private playing = false; private lcp?: number;
   private readonly site: string; private readonly endpoint: string; private readonly debug: boolean;
   private readonly session: string; private queue: EventPayload[] = []; private flushTimer?: number; private lastUrl = "";
   constructor(options: KlixbaitOptions) {
     if (!options.site || !options.endpoint) throw new Error("Klixbait requires site and endpoint.");
     this.site = options.site; this.endpoint = options.endpoint; this.debug = Boolean(options.debug); this.session = getSession();
-    this.trackPage(); this.watchNavigation();
+    this.trackPage(); this.watchNavigation(); this.watchReading();
   }
   track(name: string, properties?: Record<string, unknown>): void {
     const url = cleanUrl(location.href, false);
+    // A game's own taps would drown out the rest of the page.
+    if (name === "game_start") this.playing = true; else if (name === "game_end") this.playing = false;
     if (!name || name.length > 80 || !url || location.pathname.length > 1024) return;
     this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: location.pathname, properties: safeProperties(properties) });
   }
@@ -61,8 +92,10 @@ export class Klixbait {
   private trackPage(): void {
     const url = cleanUrl(location.href, true);
     if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
-    this.lastUrl = url;
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200) });
+    if (this.view) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
+    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [] };
+    this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); requestAnimationFrame(() => this.depth());
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: pageInfo() });
   }
   private watchNavigation(): void {
     const onNavigation = () => this.trackPage();
@@ -70,7 +103,32 @@ export class Klixbait {
     const push = history.pushState.bind(history); const replace = history.replaceState.bind(history);
     history.pushState = ((...args: Parameters<History["pushState"]>) => { push(...args); onNavigation(); }) as History["pushState"];
     history.replaceState = ((...args: Parameters<History["replaceState"]>) => { replace(...args); onNavigation(); }) as History["replaceState"];
-    window.addEventListener("pagehide", () => { void this.flush(true); });
+    window.addEventListener("pagehide", () => { this.leave(); void this.flush(true); });
+  }
+  private height(): number { return Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0, 1); }
+  private depth(): void { if (this.view) this.view.scroll = Math.max(this.view.scroll, Math.min(100, Math.round((scrollY + innerHeight) / this.height() * 100))); }
+  private watchReading(): void {
+    let waiting = false;
+    addEventListener("scroll", () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; this.depth(); }); } }, { passive: true });
+    // Phones often close a page without "pagehide", so hiding it counts as leaving; coming back updates the same row.
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { this.leave(); void this.flush(true); } else this.shownAt = Date.now(); });
+    addEventListener("click", e => {
+      const at = e.target as Element | null, link = at?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!this.view || !e.isTrusted) return;
+      if (link && /^https?:$/.test(link.protocol) && link.host !== location.host) this.view.next = cleanUrl(link.href, false);
+      if (this.playing || this.view.taps.length >= MAX_TAPS || at?.closest?.("canvas, [data-kb-ignore]")) return;
+      this.view.taps.push([Math.round(e.clientX - document.documentElement.clientWidth / 2), Math.round(e.pageY / this.height() * 10000)]);
+    }, { capture: true, passive: true });
+    try { new PerformanceObserver(list => { const last = list.getEntries().pop(); if (last) this.lcp = Math.round(last.startTime); }).observe({ type: "largest-contentful-paint", buffered: true }); } catch { /* not measured here */ }
+  }
+  /** Reports the current page view as it stands. Safe to call twice: the server keeps one row per view. */
+  private leave(): void {
+    const v = this.view; if (!v) return;
+    if (this.shownAt) { this.shown += Date.now() - this.shownAt; this.shownAt = document.hidden ? 0 : Date.now(); }
+    v.seconds = Math.min(3600, Math.round(this.shown / 1000)); if (this.lcp !== undefined) v.lcp = this.lcp;
+    const body = JSON.stringify({ leave: v }); if (body === this.sent || !v.seconds) return; this.sent = body;
+    try { if (navigator.sendBeacon?.(this.endpoint, new Blob([body], { type: "text/plain" }))) return; } catch { /* fall back to fetch */ }
+    fetch(this.endpoint, { method: "POST", body, keepalive: true, headers: { "content-type": "text/plain" }, credentials: "omit" }).catch(() => {});
   }
   private enqueue(event: EventPayload): void {
     this.queue.push(event);
@@ -104,7 +162,11 @@ declare global { interface Window { Klixbait?: typeof Klixbait; klixbait?: Klixb
 if (typeof window !== "undefined") {
   const script = document.currentScript as HTMLScriptElement | null;
   const endpoint = script?.dataset.endpoint || (script?.src && new URL("/v1/collect", script.src).href);
-  if (script?.dataset.site && endpoint) {
+  found = script?.dataset.found !== undefined;
+  // The dashboard shows a page with its heatmap on top. That copy must not count as a visit.
+  if (location.hash === "#kb-map" && window.parent !== window && script?.src) {
+    const s = document.createElement("script"); s.src = new URL("/heat.js", script.src).href; document.head.append(s);
+  } else if (script?.dataset.site && endpoint) {
     const instance = new Klixbait({ site: script.dataset.site, endpoint, debug: script.dataset.debug === "true" });
     window.Klixbait = Klixbait; window.klixbait = instance;
   }

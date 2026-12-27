@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { categories, inCategory, matches } from "../src/pages.ts";
+import { categories, gameName, inCategory, matches } from "../src/pages.ts";
 const G = "games.thesportzine.com";
 const P = [["/", 9], ["/about/", 1], ["/football/a/", 5], ["/football/b/", 4], [`${G}/`, 3], [`${G}/ipl-auction/`, 6], [`${G}/ipl-auction/room-x4zbf`, 1], [`${G}/solo-run/`, 2]].map(([name, n]) => ({ name: name as string, n: n as number }));
 test("categories need two pages and add up their views", () => {
@@ -13,4 +13,7 @@ test("a category holds exactly the pages it counted", () => {
 test("search needs every word, in any order", () => {
   assert.deepEqual(P.filter(p => matches(p.name, "room IPL")).map(p => p.n), [1]);
   assert.equal(P.filter(p => matches(p.name, "  ")).length, P.length);
+});
+test("a game's name comes from its folder", () => {
+  assert.equal(gameName(`${G}/save-manchester-united/`), "Save Manchester United"); assert.equal(gameName(`${G}/ipl-auction/room-x4zbf`), "IPL Auction"); assert.equal(gameName(`${G}/`), G);
 });

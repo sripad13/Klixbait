@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Globe as GlobeIcon, Link2, LocateFixed, Map as MapIcon, Maximize, Minimize, Minus, Monitor, Moon, PanelRight, Plus, RotateCw, Search, Smartphone, Sparkles, Sun, Users, Volume2, VolumeX, X, ExternalLink } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { countryName, Flag } from "./Flag";
+import { useDark } from "../prefs";
 import { SAMPLE, useVisitors, type LiveVisitor } from "../data";
 import { Globe, MAX_ZOOM, MIN_ZOOM, type GlobeHandle, type Visitor as Pinned } from "./Globe";
 import "./realtime.css";
@@ -36,6 +37,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
   const [flat, setFlat] = useState(false), [daylight, setDaylight] = useState(false), [zoom, setZoom] = useState(1);
   const [spin, setSpin] = useState(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [selectedId, setSelectedId] = useState<string>(), [now, setNow] = useState(Date.now);
+  const [dark] = useDark();
   const loaded = useVisitors(siteId, useCallback(() => { if (sound.current) chime(); }, []), onError);
   const visitors: Visitor[] = useMemo(() => (loaded ?? []).map(v => ({ ...v, place: v.city ?? (v.cc ? countryName(v.cc) : "Unknown place") })), [loaded]);
 
@@ -67,7 +69,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
   return <div className={"rt" + (panel ? "" : " wide")} ref={root}>
     <header className="rt-top">
       <button className="ib line" onClick={onBack} aria-label="Back to overview"><ArrowLeft /></button>
-      <h1>Realtime</h1><span className="rt-site">{site}</span>{SAMPLE && <span className="sample">Sample data</span>}
+      <h1>Live</h1><span className="rt-site">{site}</span>{SAMPLE && <span className="sample">Sample data</span>}
       <div className="rt-tools">
         <button className="ib line" aria-pressed={soundOn} aria-label="Sound when someone arrives" title="Sound when someone arrives" onClick={() => { sound.current = !soundOn; setSoundOn(!soundOn); if (!soundOn) chime(); }}>{soundOn ? <Volume2 /> : <VolumeX />}</button>
         <button className="ib line" aria-pressed={panel} aria-label="Show visitor panel" title="Show visitor panel" onClick={() => setPanel(!panel)}><PanelRight /></button>
@@ -83,7 +85,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
         <p>Last 10 minutes</p>
       </div>
       <div className="stage">
-        <Globe ref={globe} visitors={pinned} selected={selectedId} flat={flat} daylight={daylight} spin={spin} now={now} lift={selected && innerWidth <= 820 ? 95 : 0} onSelect={select} onPlace={city => { setQuery(city); setTab("Visitors"); setPanel(true); }} onZoom={setZoom} onTouch={() => setSpin(false)} />
+        <Globe ref={globe} visitors={pinned} selected={selectedId} flat={flat} daylight={daylight} dark={dark} spin={spin} now={now} lift={selected && innerWidth <= 820 ? 95 : 0} onSelect={select} onPlace={city => { setQuery(city); setTab("Visitors"); setPanel(true); }} onZoom={setZoom} onTouch={() => setSpin(false)} />
         <div className="ctl ctl-top">
           <button className="ib" aria-label={flat ? "Show globe" : "Show flat map"} title={flat ? "Show globe" : "Show flat map"} onClick={() => setFlat(!flat)}>{flat ? <GlobeIcon /> : <MapIcon />}</button>
           <button className="ib" aria-pressed={daylight} aria-label="Show day and night" title="Show day and night" onClick={() => setDaylight(!daylight)}>{daylight ? <Sun /> : <Moon />}</button>
@@ -120,7 +122,7 @@ export default function Realtime({ site, siteId, onBack, onError }: { site: stri
           <span className="face-wrap"><Avatar id={a.v.id} /><Flag cc={a.v.cc} /></span>
           <span className="who"><span><strong>{a.v.place}</strong> {a.first ? `arrived from ${a.v.source}` : "opened a page"}</span><small>{a.path}</small></span><span className="meta"><small>{ago(now - a.at)}</small></span>
         </button>)}
-        {tab === "Clocks" && clocks.map(([k, n]) => { const [city, cc, tz] = k.split("|") as [string, string, string]; const time = clock(tz, now), h = Number(time.slice(0, 2)), Icon = h >= 6 && h < 18 ? Sun : Moon; return <div key={k} className="row"><Flag cc={cc} /><span className="who"><strong>{city}</strong><small>{n === 1 ? "1 visitor" : `${n} visitors`}</small></span><Icon className="sky" /><time className="big">{time}</time></div>; })}
+        {tab === "Clocks" && clocks.map(([k, n]) => { const [city, cc, tz] = k.split("|") as [string, string, string]; const time = clock(tz, now), h = Number(time.slice(0, 2)), Icon = h >= 6 && h < 18 ? Sun : Moon; return <div key={k} className="row"><Flag cc={cc} /><span className="who"><strong>{city}</strong><small>{n === 1 ? "1 visitor" : `${n} visitors`}</small></span><Icon className="daytime" /><time className="big">{time}</time></div>; })}
       </div>
     </aside>}
   </div>;

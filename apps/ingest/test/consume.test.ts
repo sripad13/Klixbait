@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { consume } from "../src/consume.ts";
 
-const MIGRATION = ["0001_events.sql", "0002_context.sql"].map(f => readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8")).join("\n");
+const MIGRATION = ["0001_events.sql", "0002_context.sql", "0003_insights.sql"].map(f => readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 function fakeD1(failOn?: string) {
   const db = new DatabaseSync(":memory:");

@@ -1,14 +1,16 @@
 import { checkPassword, clearCookie, ready, sessionCookie, signedIn } from "./auth.ts";
 import { consume } from "./consume.ts";
 import { context, isBot, sourceOf, type Context, type Source } from "./context.ts";
-import { forgetPlaces, live, RANGES, report } from "./report.ts";
-export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; SITES: Record<string, Site> }
+import { validLeave, writeEvents, writeLeave } from "./write.ts";
+import { forgetPlaces, live, periodStart, RANGES, report } from "./report.ts";
+import { addGoal, addShare, alerts, check, games, goals, insights, onePage, sharedReport } from "./insights.ts";
+export interface Env { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; ALERT_URL?: string; SITES: Record<string, Site> }
 /** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
 export type Site = string | { origin: string; part_of: string };
-const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
+export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
 /** The site itself first, then the ones reported inside it. */
 const withParts = (sites: Env["SITES"], id: string) => [id, ...Object.keys(sites).filter(k => { const s = sites[k]!; return typeof s !== "string" && s.part_of === id; })];
-type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string } & Context & Source;
+export type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string } & Context & Source;
 export type EventBatchMessage = { schemaVersion: 1; events: EventMessage[] };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 const isAllowed = (origin: string, env: Env) => Object.values(env.SITES).some(s => originOf(s) === origin);
@@ -41,6 +43,7 @@ function validEvent(value: unknown, requestOrigin: string, sites: Env["SITES"]):
   }
   return true;
 }
+const MAX_BODY = 4000;
 /** Private dashboard API. Everything except signing in needs the session cookie. */
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
   const secret = env.DASHBOARD_PASSWORD, now = Date.now(), route = request.method + " " + url.pathname;
@@ -52,18 +55,43 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     return json({ ok: true }, 200, { "set-cookie": await sessionCookie(secret, now) });
   }
   if (route === "POST /api/logout") return json({ ok: true }, 200, { "set-cookie": clearCookie });
+  // A shared link opens one read-only report. Its secret comes in a header, so it stays out of logs.
+  if (route === "GET /api/shared") {
+    const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
+    if (!goodRange(days, offset)) return json({ error: "bad_range" }, 400);
+    const found = await sharedReport(env.DB, request.headers.get("x-share") || "", id => Object.hasOwn(env.SITES, id) ? withParts(env.SITES, id) : [], days, offset, now);
+    return found ? json({ ...found, site: new URL(originOf(env.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
+  }
   if (!await signedIn(secret, request.headers.get("cookie"), now)) return json({ error: "signed_out" }, 401);
   if (route === "GET /api/sites") return json(Object.entries(env.SITES).filter(([, s]) => typeof s === "string").map(([id, s]) => ({ id, name: new URL(originOf(s)).host })));
+  // Everything below is about one site. Changes need the cookie too, and it is SameSite=Strict, so another site can't trigger them.
   const site = url.searchParams.get("site") || "";
   if (!Object.hasOwn(env.SITES, site)) return json({ error: "unknown_site" }, 404);
-  if (route === "GET /api/live") return json(await live(env.DB, withParts(env.SITES, site), now));
-  if (route === "GET /api/report") {
-    const days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0);
-    if (!RANGES.includes(days) || !Number.isInteger(offset) || Math.abs(offset) > 840) return json({ error: "bad_range" }, 400);
-    return json(await report(env.DB, withParts(env.SITES, site), days, offset, now));
+  const ids = withParts(env.SITES, site), days = Number(url.searchParams.get("days")), offset = Number(url.searchParams.get("offset") || 0), id = url.searchParams.get("id") || "";
+  if (route === "GET /api/live") return json(await live(env.DB, ids, now));
+  if (route === "GET /api/alerts") return json(await alerts(env.DB, ids));
+  if (route === "GET /api/shares") return json((await env.DB.prepare("SELECT digest AS id, name, created FROM shares WHERE site_id = ? ORDER BY created DESC").bind(site).all()).results);
+  if (route === "DELETE /api/shares") { await env.DB.prepare("DELETE FROM shares WHERE site_id = ? AND digest = ?").bind(site, id).run(); return json({ ok: true }); }
+  if (route === "DELETE /api/goals") { await env.DB.prepare("DELETE FROM goals WHERE site_id = ? AND id = ?").bind(site, id).run(); return json({ ok: true }); }
+  if (route === "POST /api/goals" || route === "POST /api/shares") {
+    const raw = await request.text(); let body: unknown; try { body = raw.length <= MAX_BODY ? JSON.parse(raw) : null; } catch { body = null; }
+    const made = route === "POST /api/goals" ? await addGoal(env.DB, site, body) : await addShare(env.DB, site, body, now);
+    return "error" in made ? json(made, 400) : json(made);
+  }
+  if (request.method === "GET" && ["report", "insights", "games", "goals", "page"].includes(url.pathname.slice(5))) {
+    if (!goodRange(days, offset)) return json({ error: "bad_range" }, 400);
+    if (route === "GET /api/report") return json(await report(env.DB, ids, days, offset, now));
+    const from = periodStart(days, offset, now);
+    if (route === "GET /api/insights") return json(await insights(env.DB, ids, from, now));
+    if (route === "GET /api/games") return json(await games(env.DB, ids, from, now));
+    if (route === "GET /api/goals") return json(await goals(env.DB, ids, from, now));
+    const page = await onePage(env.DB, env.SITES, ids, url.searchParams.get("name") || "", from, now);
+    return page ? json(page) : json({ error: "unknown_page" }, 404);
   }
   return json({ error: "not_found" }, 404);
 }
+const goodRange = (days: number, offset: number) => RANGES.includes(days) && Number.isInteger(offset) && Math.abs(offset) <= 840;
+const DAILY = "17 3 * * *";
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("origin") || ""; const cors = corsHeaders(origin, env); const url = new URL(request.url);
@@ -78,21 +106,32 @@ export default {
     if (!isAllowed(origin, env)) return json({ error: "Origin not allowed" }, 403, cors);
     let raw: string; try { raw = await request.text(); } catch { return json({ error: "Invalid request body" }, 400, cors); }
     if (new TextEncoder().encode(raw).byteLength > 48_000) return json({ error: "Payload too large" }, 413, cors);
-    let body: { events?: unknown[] }; try { body = JSON.parse(raw) as { events?: unknown[] }; } catch { return json({ error: "Invalid JSON" }, 400, cors); }
+    let body: { events?: unknown[]; leave?: unknown }; try { body = JSON.parse(raw) as typeof body; if (!body) throw 0; } catch { return json({ error: "Invalid JSON" }, 400, cors); }
+    const ua = request.headers.get("user-agent") || "", now = Date.now();
+    if (body.leave !== undefined && body.events === undefined) {
+      if (!validLeave(body.leave, origin, env.SITES)) return json({ error: "Invalid event schema, site or page origin" }, 400, cors);
+      if (isBot(ua) || !env.DB) return json({ accepted: 0 }, 202, cors);
+      // How far someone read is worth one try, not a queue message.
+      try { await writeLeave(env.DB, body.leave, origin, context(ua).device, env.SITES, now); } catch (error) { console.error("kliqbaits: leave not stored", error); return json({ accepted: 0 }, 202, cors); }
+      return json({ accepted: 1 }, 202, cors);
+    }
     if (!Array.isArray(body.events) || body.events.length < 1 || body.events.length > 20) return json({ error: "Expected 1–20 events" }, 400, cors);
     if (!body.events.every(event => validEvent(event, origin, env.SITES))) return json({ error: "Invalid event schema, site or page origin" }, 400, cors);
-    const ua = request.headers.get("user-agent") || "";
     if (isBot(ua)) return json({ accepted: 0 }, 202, cors);
-    const now = Date.now(); const seen = context(ua, request.cf as Record<string, unknown> | undefined);
+    const seen = context(ua, request.cf as Record<string, unknown> | undefined);
     // Copy known fields only: anything extra in the browser's JSON must not reach the derived columns.
     const messages: EventMessage[] = body.events.map(({ v, id, site, type, name, session, ts, url, path, referrer, title, properties }) =>
       ({ v, id, site, type, name, session, ts, url, path, referrer, title, properties, ...sourceOf(url, referrer, origin), ...seen, receivedAt: now, origin }));
-    // One Queue message per HTTP batch keeps Queue operation costs low.
-    // The processor must unpack events and handle each event idempotently.
+    // Straight to the database: the free plan allows about 3,300 queue messages a day, but far more rows.
+    // The queue is the safety net, and both paths ignore an event that is already stored.
+    if (env.DB) try { await writeEvents(env.DB, messages); return json({ accepted: messages.length }, 202, cors); } catch (error) { console.error("kliqbaits: direct write failed, using the queue", error); }
     try { await env.EVENTS_QUEUE.send({ schemaVersion: 1, events: messages }); }
     catch { return json({ error: "Temporarily unable to accept events" }, 503, cors); }
     return json({ accepted: messages.length }, 202, cors);
   },
-  scheduled: (_: ScheduledController, env: Env) => forgetPlaces(env.DB, Object.keys(env.SITES), Date.now()),
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    if (event.cron === DAILY) return forgetPlaces(env.DB, Object.keys(env.SITES), event.scheduledTime);
+    for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") await check(env, withParts(env.SITES, id), event.scheduledTime);
+  },
   queue: (batch: MessageBatch<EventBatchMessage>, env: Env) => consume(batch, env),
 };

@@ -8,3 +8,19 @@ export type Report = {
   sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number })[]; entries: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
 };
 export type LiveVisitor = { id: string; city: string | null; cc: string | null; lat: number | null; lng: number | null; tz: string | null; source: string; kind: string; device: string; trail: { path: string; at: number }[] };
+export type Reading = { n: number; scroll: number | null; /** share of views that got at least 75% down the page */ most: number | null; seconds: number | null };
+export type Group = Reading & { name: string; pages: number; visits: number };
+export type Insights = {
+  /** `lcp`: three in four views drew their largest thing within this many ms, out of `timed` measured views. */
+  pages: (Reading & { name: string; lcp: number | null; timed: number })[]; speed: { lcp: number | null; timed: number | null };
+  authors: Group[]; sections: Group[]; missing: { name: string; n: number; at: number; source: string | null }[];
+};
+export type Games = { name: string; visits: number; players: number; starts: number; ends: number; shares: number; replays: number; repeaters: number }[];
+export type Goal = { id: string; name: string; kind: "event" | "page"; target: string };
+export type GoalResult = Goal & { visits: number; reached: number; sources: (Count & { visits: number })[] };
+export type Alert = { id: string; at: number; kind: string; title: string; detail: string };
+export type Share = { id: string; name: string; created: number };
+export type Shared = { site: string; name: string; report: Report };
+type Seen = { n: number; /** percent of readers who got to each percent of the page, 0 to 100 */ reach: number[]; taps: [number, number][]; seconds: number | null };
+/** In `before` and `after`, a null name means the visit began or ended here. */
+export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
