@@ -16,6 +16,8 @@ Add `"site_id": "https://origin"` to `SITES` in both `wrangler.jsonc` files (pro
 ```html
 <script defer src="https://kliqbaits.falsewinger.com/k.js" data-site="site_id"></script>
 ```
+
+If addresses can hold names, keys or numbers (an app with accounts), add `data-known` with the words that may be sent, such as `data-known="login calendar team"`. Every other part of an address becomes `*` before it leaves the browser, and those pages send no title.
 To report one site inside another, give it `{ "origin": "https://…", "part_of": "main_site_id" }` instead. It keeps its own id and tracker line, but has no entry of its own in the dashboard.
 
 On WordPress, install `integrations/wordpress/kliqbaits` as a plugin instead (Plugins, Add New, Upload) and set the site id in Settings, Kliqbaits. It leaves out signed-in editors.
