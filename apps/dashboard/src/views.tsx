@@ -5,15 +5,16 @@ import { categories, gameName, inCategory, matches } from "./pages";
 import { PageName, useLabel } from "./PageName";
 import { DeviceAlerts, Readers, SuspectedBots } from "./signals";
 import { ago, Choice, devices, Empty, Figures, kinds, length, linked, num, pageLink, places, plain, problem, Ranked, Section, share, short, sourceLabel, sources, Table, Waiting } from "./ui";
-export type ViewProps = { site: string; days: number; r: Report; onError(code: string): void };
+import { within, type Period } from "./Period";
+export type ViewProps = { site: string; period: Period; r: Report; onError(code: string): void };
 const pct = (v: number | null) => v === null ? "–" : `${Math.round(v * 100)}%`;
 /** A share with a small bar beside it. */
 export const Meter = ({ v }: { v: number | null }) => v === null ? <>–</> : <span className="share"><i className="meter"><i style={{ width: `${Math.min(100, v * 100)}%` }} /></i><span className="pct">{pct(v)}</span></span>;
 export const speed = (ms: number | null) => ms === null ? "–" : `${(ms / 1000).toFixed(1)} s`;
 const PageLink = ({ name }: { name: string }) => <a href={pageLink(name)}><PageName name={name} /></a>;
 
-export function PagesView({ site, days, r, onError }: ViewProps) {
-  const [text, setText] = useState(""), [chosen, setChosen] = useState<string>(), { data } = useApi<Insights>("insights?" + query(site, Math.min(days, 90)), onError);
+export function PagesView({ site, period, r, onError }: ViewProps) {
+  const [text, setText] = useState(""), [chosen, setChosen] = useState<string>(), { data } = useApi<Insights>("insights?" + query(site, within(period)), onError);
   const groups = useMemo(() => categories(r.pages), [r]), category = groups.some(g => g.key === chosen) ? chosen : undefined, reading = useMemo(() => new Map(data?.pages.map(p => [p.name, p])), [data]);
   const label = useLabel(), shown = r.pages.filter(p => inCategory(p.name, category) && (matches(p.name, text) || matches(label(p.name), text))), views = shown.reduce((a, p) => a + p.n, 0), narrowed = category !== undefined || text.trim() !== "";
   return <>    <div className="filter"><label className="search"><Search /><input type="search" value={text} onChange={e => setText(e.target.value)} placeholder="Search pages" aria-label="Search pages" />{text && <button aria-label="Clear search" onClick={() => setText("")}><X /></button>}</label>
@@ -24,8 +25,8 @@ export function PagesView({ site, days, r, onError }: ViewProps) {
     <div className="cols"><Ranked title="First page of the visit" unit="Visits" items={linked(r.entries)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Last page of the visit" unit="Visits" items={linked(r.exits)} total={r.totals.visits} limit={8} empty="No visits in this period." /><Ranked title="Actions" unit="Times" items={plain(r.events)} limit={8} empty="Games report starts, finishes and shares here. To count something else, call klixbait.track(&quot;signup&quot;) on your site." /></div></>;
 }
 
-export function GamesView({ site, days, onError }: ViewProps) {
-  const { data, error, reload } = useApi<Games>("games?" + query(site, days), onError); if (!data) return <Waiting error={error} retry={reload} what="your games" />;
+export function GamesView({ site, period, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Games>("games?" + query(site, period), onError); if (!data) return <Waiting error={error} retry={reload} what="your games" />;
   if (!data.length) return <Empty>No games played yet in this period. A game shows up here the first time someone starts it.</Empty>;
   const sum = (k: "players" | "starts" | "ends" | "shares" | "repeaters") => data.reduce((a, g) => a + g[k], 0), done = (g: { ends: number; starts: number }) => share(Math.min(g.ends, g.starts), g.starts);
   return <><Figures items={[["Games started", num.format(sum("starts"))], ["Finished", done({ ends: sum("ends"), starts: sum("starts") })], ["Played again in one visit", share(sum("repeaters"), sum("players"))], ["Shares", num.format(sum("shares"))]]} />
@@ -33,8 +34,8 @@ export function GamesView({ site, days, onError }: ViewProps) {
     <p className="foot">"Again" is the share of players who started the same game more than once in a visit. A player is one visit, so someone who comes back tomorrow counts again.</p></>;
 }
 
-export function GoalsView({ site, days, r, onError }: ViewProps) {
-  const { data, error, reload } = useApi<GoalResult[]>("goals?" + query(site, days), onError), [kind, setKind] = useState<"page" | "event">("page"), [wrong, setWrong] = useState<string>(), [adding, setAdding] = useState(false);
+export function GoalsView({ site, period, r, onError }: ViewProps) {
+  const { data, error, reload } = useApi<GoalResult[]>("goals?" + query(site, period), onError), [kind, setKind] = useState<"page" | "event">("page"), [wrong, setWrong] = useState<string>(), [adding, setAdding] = useState(false);
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const form = e.currentTarget, f = new FormData(form); setWrong(undefined); if (SAMPLE) return setWrong("This is sample data, so goals can't be added.");
     api("goals?site=" + encodeURIComponent(site), { method: "POST", body: JSON.stringify({ name: f.get("name"), target: f.get("target"), kind }) }).then(() => { form.reset(); setAdding(false); reload(); }, (x: ApiError) => setWrong(problem(x.code)));
@@ -64,15 +65,15 @@ export function SourcesView({ r }: ViewProps) {
     <div className="cols two"><Ranked title="All sources" unit="Visits" items={sources(r)} total={v} limit={15} empty="No visits in this period." /><Ranked title="Campaigns" unit="Visits" items={plain(r.campaigns)} limit={8} empty="Add utm_campaign to a link you share, and its visits are counted here." /></div>
     {own.length > 0 && <><Ranked title="Your own sites" unit="Visits" items={plain(own)} limit={8} empty="" /><p className="foot">Links from your other addresses. The browser only says which address came last, so where these people first came from isn't known.</p></>}</>;
 }
-export function AudienceView({ r, site, days, onError }: ViewProps) {
+export function AudienceView({ r, site, period, onError }: ViewProps) {
   const v = r.totals.visits;
   return <><div className="cols two"><Ranked title="Countries" unit="Visits" items={places(r)} total={v} limit={15} empty="No locations in this period." /><div><Ranked title="Devices" unit="Visits" items={devices(r)} total={v} empty="No devices in this period." /><Ranked title="Browsers" unit="Visits" items={plain(r.browsers)} total={v} empty="No browsers in this period." /></div></div>
     <p className="foot">Kliqbaits doesn't store IP addresses. City is kept for 24 hours for the live map, then deleted; only the country stays.</p>
-    <Readers r={r} /><SuspectedBots site={site} days={days} onError={onError} /></>;
+    <Readers r={r} /><SuspectedBots site={site} period={period} onError={onError} /></>;
 }
 
-export function CompareView({ site, days, r, onError }: ViewProps) {
-  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), [by, setBy] = useState<"sections" | "authors" | "ages" | "folders">("sections");
+export function CompareView({ site, period, r, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Insights>("insights?" + query(site, period), onError), [by, setBy] = useState<"sections" | "authors" | "ages" | "folders">("sections");
   const folders = useMemo((): Group[] => {
     const reading = new Map(data?.pages.map(p => [p.name, p]));
     return categories(r.pages).map(c => { const all = r.pages.filter(p => inCategory(p.name, c.key)), read = all.flatMap(p => reading.get(p.name) ?? []), n = read.reduce((a, p) => a + p.n, 0), mean = (k: "scroll" | "most" | "seconds") => n ? read.reduce((a, p) => a + (p[k] ?? 0) * p.n, 0) / n : null; return { name: c.label, pages: all.length, n: c.n, visits: 0, scroll: mean("scroll"), most: mean("most"), seconds: mean("seconds") }; });
@@ -88,8 +89,8 @@ export function CompareView({ site, days, r, onError }: ViewProps) {
 }
 
 const ALERT_ICON: Record<string, typeof Bell> = { silent: Unplug, drop: TrendingDown, rise: TrendingUp, week: CalendarDays };
-export function HealthView({ site, days, alerts, onError }: ViewProps & { alerts?: Alert[] }) {
-  const { data, error, reload } = useApi<Insights>("insights?" + query(site, days), onError), slow = data?.pages.filter(p => p.lcp !== null && p.timed >= 5).sort((a, b) => b.lcp! - a.lcp!), all = data?.speed.lcp ?? null;
+export function HealthView({ site, period, alerts, onError }: ViewProps & { alerts?: Alert[] }) {
+  const { data, error, reload } = useApi<Insights>("insights?" + query(site, period), onError), slow = data?.pages.filter(p => p.lcp !== null && p.timed >= 5).sort((a, b) => b.lcp! - a.lcp!), all = data?.speed.lcp ?? null;
   return <><Section title="Alerts" note="Checked every hour: a site going quiet, a page taking off, and a summary each Monday."><DeviceAlerts />
       {!alerts?.length ? <Empty>Nothing to report. Alerts start once there is a week of visits to compare with.</Empty> : <ul className="alerts">{alerts.slice(0, 12).map(a => { const Icon = ALERT_ICON[a.kind] ?? Bell; return <li key={a.id} className={a.kind}><Icon /><div><strong>{a.title}</strong><p>{a.detail}</p></div><small>{ago(Date.now() - a.at)}</small></li>; })}</ul>}</Section>
     {!data ? <Waiting error={error} retry={reload} what="speed and links" /> : <>

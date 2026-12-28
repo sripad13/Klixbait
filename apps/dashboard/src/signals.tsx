@@ -5,6 +5,7 @@ import { pageLabel } from "./pages";
 import { PageName } from "./PageName";
 import { Change, Choice, Empty, Figures, length, linked, num, pageLink, places, plain, problem, Ranked, Section, share, sourceLabel, Table, Waiting, type Item } from "./ui";
 import { Meter, type ViewProps } from "./views";
+import { within } from "./Period";
 
 // New and returning
 const READERS: [string, string][] = [["new", "First visit"], ["same", "Here earlier the same day"], ["next", "Here the day before"], ["week", "Here 2 to 7 days before"], ["month", "Here 8 to 30 days before"], ["longer", "Here over a month before"]];
@@ -20,8 +21,8 @@ export function Readers({ r }: { r: Report }) {
 
 // Suspected bots
 const KIND: Record<string, string> = { still: "Left within seconds, untouched", network: "Came from a server company", auto: "Browser run by a program" };
-export function SuspectedBots({ site, days, onError }: Pick<ViewProps, "site" | "days" | "onError">) {
-  const { data, error, reload } = useApi<Bots>("bots?" + query(site, Math.min(days, 90)), onError);
+export function SuspectedBots({ site, period, onError }: Pick<ViewProps, "site" | "period" | "onError">) {
+  const { data, error, reload } = useApi<Bots>("bots?" + query(site, within(period)), onError);
   return <div id="bots"><Section title="Suspected bots" note="Visits that look automated. They are left out of every other number in Kliqbaits.">
     {!data ? <Waiting error={error} retry={reload} what="suspected bots" /> : !data.visits ? <Empty>None in this period. A visit is judged about half an hour after it starts.</Empty> : <>
       <Figures items={[["Suspected bots", num.format(data.visits)], ["Share of all visits", share(data.visits, data.visits + data.people)], ["People", num.format(data.people)]]} />
@@ -40,8 +41,8 @@ export function Curve({ s }: { s: Story }) {
   return <figure className="curve"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${num.format(s.views)} views after ${hours(s.age)}${s.usual === null ? "" : `, usually ${num.format(Math.round(s.usual))}`}`}><line x1="0" x2={W} y1={H - 4} y2={H - 4} className="grid" />{s.usualCurve && <path className="usual" d={"M" + s.usualCurve.map((v, h) => pt(h, v)).join("L")} />}<path className="line" d={"M" + now.join("L")} /><circle cx={x} cy={y} r="4.5" /></svg><figcaption><span>First reader</span>{s.usualCurve && <span className="key">Usual story</span>}<span>24 h</span></figcaption></figure>;
 }
 export const storyLabel = (s: Story) => pageLabel(s.name, s.title);
-export function StoriesView({ site, days, onError }: ViewProps) {
-  const { data, error, reload } = useApi<Story[]>("stories?" + query(site, days), onError); if (!data) return <Waiting error={error} retry={reload} what="your stories" />;
+export function StoriesView({ site, period, onError }: ViewProps) {
+  const { data, error, reload } = useApi<Story[]>("stories?" + query(site, period), onError); if (!data) return <Waiting error={error} retry={reload} what="your stories" />;
   if (!data.length) return <Empty>No new stories in this period. A story shows up with its first reader, if the page gives search engines a publish date.</Empty>;
   const running = data.filter(s => s.age < 24), done = data.filter(s => s.age >= 24), few = data.every(s => s.usual === null);
   return <>{few && <p className="lede">Comparisons start once five other stories have finished their first 24 hours.</p>}
@@ -54,8 +55,8 @@ export function StoriesView({ site, days, onError }: ViewProps) {
 const place = (p: number | null) => p === null ? "–" : p.toFixed(1), day = (d: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(Date.parse(d));
 export const Setup = ({ children, title, action }: { title: string; children: ReactNode; action?: ReactNode }) => <div className="notice"><h2>{title}</h2>{children}{action}</div>;
 export const Connect = ({ text, history }: { text: string; history?: boolean }) => <a className="primary" href={"/api/google/start" + (history ? "?for=history" : "")}>{text}</a>;
-export function SearchView({ site, days, onError }: ViewProps) {
-  const { data, error, reload } = useApi<SearchWords>("search?" + query(site, days), onError), [by, setBy] = useState<"words" | "near" | "pages">("words");
+export function SearchView({ site, period, onError }: ViewProps) {
+  const { data, error, reload } = useApi<SearchWords>("search?" + query(site, period), onError), [by, setBy] = useState<"words" | "near" | "pages">("words");
   const near = useMemo(() => data?.state === "ready" ? data.words.filter(w => w.position !== null && w.position > 3.5 && w.position <= 15).sort((a, b) => b.shown - a.shown) : [], [data]);
   if (!data) return <Waiting error={error} retry={reload} what="Google's figures" />;
   if (data.state === "setup") return <Setup title="Google isn't set up yet"><p>Google asks every app that reads Search Console to have its own client ID. Once Kliqbaits has one, a Connect button appears here.</p><p>In Google Cloud, make an OAuth client for a web application with this return address, then add its ID and secret to Cloudflare as GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p><code className="link">{location.origin}/api/google/callback</code></Setup>;

@@ -1,5 +1,6 @@
 import { BOT_LISTS } from "./bots.ts";
 import { addDays, dayOf, dayPart, dayStart, yearBefore } from "./day.ts";
+import { byMonth, readPeriod, type Period } from "./period.ts";
 import { storeDay, titles } from "./reading.ts";
 import { HUMAN, READER, SITES } from "./report.ts";
 import { storeStories } from "./stories.ts";
@@ -54,7 +55,7 @@ const totalsOf = (rows: Omit<Row, "site_id" | "day" | "dim" | "name" | "kind">[]
 };
 const DAILY = `FROM daily WHERE ${SITES}`;
 /** `first` and `last`: how much of those days to count, because today isn't over and must be compared with as much time. */
-async function totalsBetween(db: D1Database, sites: string[], from: string, to: string, first: number, last: number): Promise<Totals> {
+export async function totalsBetween(db: D1Database, sites: string[], from: string, to: string, first: number, last: number): Promise<Totals> {
   const { results } = await db.prepare(`SELECT ${["own", "visits", "views", "bounces", "seconds", "timed"].map(k => `CAST(round(coalesce(sum(${k === "own" ? "CASE WHEN kind = 'ga' THEN 0 ELSE visits END" : k} * CASE day WHEN ?2 THEN ?4 WHEN ?3 THEN ?5 ELSE 1 END), 0)) AS INTEGER) AS ${k}`)} ${DAILY} AND dim = 'total' AND day >= ?2 AND day <= ?3`).bind(JSON.stringify(sites), from, to, first, last).all<Row>();
   return totalsOf(results);
 }
@@ -64,23 +65,23 @@ export async function lastYear(db: D1Database, sites: string[], from: number, to
 }
 
 /**
- * A report over whole days, from the stored days plus what is newer. `days` 365 means the current month and the eleven before it, by month.
+ * A report over whole days, from the stored days plus what is newer. `span` 365 means the current month and the eleven before it.
  * Days are the owner's (`offset`); `viewer` only places them on the chart. `hosts` names the extra sites.
  */
-export async function daysReport(db: D1Database, sites: string[], hosts: Record<string, string>, days: number, offset: number, now: number, viewer = offset): Promise<Report> {
-  const today = dayOf(now, offset), [y, m] = today.split("-").map(Number) as [number, number], year = days === 365, ids = JSON.stringify(sites);
-  const keys = year ? Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 12 + i, 1)).toISOString().slice(0, 7)) : Array.from({ length: days }, (_, i) => addDays(today, i - days + 1)), from = year ? keys[0] + "-01" : keys[0]!;
+export async function daysReport(db: D1Database, sites: string[], hosts: Record<string, string>, span: number | Pick<Period, "first" | "last" | "days" | "year">, offset: number, now: number, viewer = offset): Promise<Report> {
+  const today = dayOf(now, offset), { first: from, last, days, year } = typeof span === "number" ? readPeriod(String(span), offset, offset, now, true)! : span, ids = JSON.stringify(sites), months = byMonth({ days }), over = last < today, end = over ? addDays(last, 1) : today;
+  const keys: string[] = []; for (let d = from; d <= last; d = addDays(d, 1)) { const k = months ? d.slice(0, 7) : d; if (keys.at(-1) !== k) keys.push(k); }
   const [lists, points] = await db.batch<Row>([
-    db.prepare(`SELECT site_id, dim, name, kind, sum(visits) AS visits, sum(views) AS views, sum(bounces) AS bounces, sum(seconds) AS seconds, sum(timed) AS timed ${DAILY} AND ${DIMS} AND day >= ?2 AND day < ?3 GROUP BY 1, 2, 3, 4`).bind(ids, from, today),
-    db.prepare(`SELECT substr(day, 1, ?4) AS day, sum(visits) AS visits, sum(views) AS views ${DAILY} AND dim = 'total' AND day >= ?2 AND day < ?3 GROUP BY 1`).bind(ids, from, today, year ? 7 : 10),
+    db.prepare(`SELECT site_id, dim, name, kind, sum(visits) AS visits, sum(views) AS views, sum(bounces) AS bounces, sum(seconds) AS seconds, sum(timed) AS timed ${DAILY} AND ${DIMS} AND day >= ?2 AND day < ?3 GROUP BY 1, 2, 3, 4`).bind(ids, from, end),
+    db.prepare(`SELECT substr(day, 1, ?4) AS day, sum(visits) AS visits, sum(views) AS views ${DAILY} AND dim = 'total' AND day >= ?2 AND day < ?3 GROUP BY 1`).bind(ids, from, end, months ? 7 : 10),
   ]);
   const rows: Omit<Row, "day">[] = [...lists!.results], point = new Map(keys.map(k => [k, { visits: 0, views: 0 }]));
   for (const r of points!.results) point.set(r.day, { visits: r.visits, views: r.views });
   // Days that aren't summed up yet: always today, and just after midnight yesterday too.
-  for (const site of sites) for (let day = [await nextDay(db, site, offset, today), from, addDays(today, -MAX_DAYS)].sort().at(-1)!; day <= today; day = addDays(day, 1)) {
+  for (const site of sites) for (let day = [await nextDay(db, site, offset, today), from, addDays(today, -MAX_DAYS)].sort().at(-1)!; day <= last; day = addDays(day, 1)) {
     const a = dayStart(day, offset);
     for (const { results } of await db.batch<Row>(LISTS.map(sql => db.prepare(sql).bind(site, a, Math.min(a + DAY, now + 1))))) for (const r of results) {
-      rows.push({ ...r, site_id: site }); if (r.dim === "total") { const t = point.get(year ? day.slice(0, 7) : day)!; t.visits += r.visits; t.views += r.views; }
+      rows.push({ ...r, site_id: site }); if (r.dim === "total") { const t = point.get(months ? day.slice(0, 7) : day)!; t.visits += r.visits; t.views += r.views; }
     }
   }
   const list = (dim: string, by: "visits" | "views", limit = 50) => {
@@ -88,11 +89,11 @@ export async function daysReport(db: D1Database, sites: string[], hosts: Record<
     for (const r of rows) if (r.dim === dim) { const name = address && r.site_id !== sites[0] ? hosts[r.site_id] + r.name : r.name, key = r.kind + " " + name, c = found.get(key); if (c) { c.n += r[by]; c.visits += r.visits; } else found.set(key, { name, kind: r.kind || null, n: r[by], visits: r.visits }); }
     return [...found.values()].sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1)).slice(0, limit);
   };
-  const totals = rows.filter(r => r.dim === "total"), events = list("event", "views"), part = dayPart(now, offset), start = dayStart(from, offset), called = year ? undefined : await titles(db, sites, hosts, start, now, offset);
+  const totals = rows.filter(r => r.dim === "total"), events = list("event", "views"), part = over ? 1 : dayPart(now, offset), start = dayStart(from, offset), to = over ? dayStart(end, offset) - 1 : now, called = months ? undefined : await titles(db, sites, hosts, start, to, offset);
   return {
-    from: start, to: now, step: year ? 30 * DAY : DAY, unit: year ? "month" : "day", lastYear: null, totals: totalsOf(totals, events.reduce((a, e) => a + e.n, 0)),
-    previous: year ? await totalsBetween(db, sites, yearBefore(from), yearBefore(today), 1, part) : await totalsBetween(db, sites, addDays(from, -days), addDays(from, -1), part, 1),
-    series: keys.map(k => ({ t: year ? Date.parse(k + "-15T00:00:00Z") : dayStart(k, viewer), ...point.get(k)! })),
+    from: start, to, over, step: months ? 30 * DAY : DAY, unit: months ? "month" : "day", lastYear: null, totals: totalsOf(totals, events.reduce((a, e) => a + e.n, 0)),
+    previous: year ? await totalsBetween(db, sites, yearBefore(from), yearBefore(last), 1, part) : await totalsBetween(db, sites, addDays(from, -days), addDays(from, -1), part, 1),
+    series: keys.map(k => ({ t: months ? Date.parse(k + "-15T00:00:00Z") : dayStart(k, viewer), ...point.get(k)! })),
     sources: list("source", "visits"), campaigns: list("campaign", "visits"), pages: list("page", "views", 1000).map(p => called?.has(p.name) ? { ...p, title: called.get(p.name)! } : p), entries: list("entry", "visits"), exits: list("exit", "visits"), events,
     countries: list("country", "visits"), devices: list("device", "visits"), browsers: list("browser", "visits"), readers: list("reader", "visits"),
     sites: sites.map(s => ({ name: hosts[s]!, n: totals.filter(r => r.site_id === s).reduce((a, r) => a + r.visits, 0) })).filter(s => s.n).sort((a, b) => b.n - a.n),

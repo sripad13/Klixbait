@@ -1,9 +1,9 @@
 // History from Google Analytics: only for days before Kliqbaits counted its first visit, so nothing is ever counted twice.
 import { sourceName } from "./context.ts";
 import { googleReady, openBox, type GoogleEnv } from "./google.ts";
-import { addDays, dayOf, yearBefore } from "./day.ts";
+import { addDays, dayOf } from "./day.ts";
 import { originOf, type Site } from "./index.ts";
-import type { ImportState, Report } from "./types.ts";
+import type { ImportState } from "./types.ts";
 const ADMIN = "https://analyticsadmin.googleapis.com/v1beta", DATA = "https://analyticsdata.googleapis.com/v1beta", DAY = 86_400_000, HOUR = 3_600_000;
 export const MONTHS = 24;
 /** Lists are kept per day for the views that count in days, and per month before that: the 12-month view needs no more, and it saves many rows. */
@@ -131,11 +131,7 @@ export async function forgetImport(db: D1Database, ids: string[]): Promise<void>
   for (const [id, d] of await covered(db, ids)) await db.batch([db.prepare("DELETE FROM daily WHERE site_id = ? AND day <= ?").bind(id, d.to), db.prepare("DELETE FROM ga_stories WHERE site_id = ? AND own = 0").bind(id), db.prepare("DELETE FROM settings WHERE key = ?").bind("history:" + id)]);
 }
 
-/** Says which days of a report came from Google Analytics. The daily totals already hold them. */
-export async function withImport(db: D1Database, ids: string[], r: Report, days: number, offset: number): Promise<Report> {
-  const had = r.unit === "hour" ? undefined : [...(await covered(db, ids)).values()]; if (!had?.length) return r;
-  // One site may start here later than another; a day counts as imported only while none had started.
-  const imported = had.map(h => h.to).sort()[0]!, since = had.map(h => h.from).sort()[0]!, from = dayOf(r.from, offset), before = r.unit === "month" ? yearBefore(from) : addDays(from, -days);
-  // An earlier period that Google only partly covers would make any growth look huge, so it isn't compared.
-  return { ...r, imported, since, ...(since > before && { previous: { visits: 0, views: 0, bounces: 0, events: 0, seconds: null } }) };
+/** The days that hold only imported figures. One site may start here later than another; a day counts as imported while none had started. */
+export async function coverage(db: D1Database, ids: string[]): Promise<{ imported: string; since: string } | undefined> {
+  const had = [...(await covered(db, ids)).values()]; return had.length ? { imported: had.map(h => h.to).sort()[0]!, since: had.map(h => h.from).sort()[0]! } : undefined;
 }

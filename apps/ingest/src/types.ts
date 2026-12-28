@@ -2,7 +2,7 @@
 export type Count = { name: string; kind?: string | null; n: number };
 export type Totals = { visits: number; views: number; /** visits with one page and nothing else */ bounces: number; events: number; seconds: number | null; /** visits Kliqbaits counted itself, when some of `visits` were imported; bounces only make sense against these */ own?: number };
 export type Report = {
-  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null; /** the last day that came only from Google Analytics, and the first */ imported?: string; since?: string;
+  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null; /** the last day that came only from Google Analytics, and the first */ imported?: string; since?: string; /** the first visit counted here, null if there is none yet */ began?: number | null; /** the period lies in the past */ over?: boolean;
   series: { t: number; visits: number; views: number }[];
   /** Visits per web address: one entry unless other sites are reported inside this one. */ sites: Count[];
   sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number; /** as the page calls itself; missing in the 12-month view */ title?: string | null })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];

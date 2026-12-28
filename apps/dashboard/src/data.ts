@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word } from "../../ingest/src/types";
+import { isLive, type Period } from "./Period";
 import { sampleData, sampleReport, useSampleVisitors } from "./sample";
 export type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word };
 export type Site = { id: string; name: string };
@@ -28,17 +29,17 @@ export function useApi<T>(path: string, onError?: (code: string) => void) {
   const mine = state.path === path;
   return { data: mine ? state.data : undefined, error: mine ? state.error : undefined, reload: useCallback(() => setAgain(n => n + 1), []) };
 }
-export const query = (site: string, days: number, more = "") => `site=${encodeURIComponent(site)}&days=${days}&offset=${minutesEast()}${more}`;
+export const query = (site: string, period: Period, more = "") => `site=${encodeURIComponent(site)}&period=${period}&offset=${minutesEast()}${more}`;
 
-export function useReport(site: string, days: number, onError: (code: string) => void) {
+export function useReport(site: string, period: Period, onError: (code: string) => void) {
   const [state, set] = useState<{ key: string; report?: Report; error?: string }>({ key: "" }), [again, setAgain] = useState(0);
-  const key = site + days;
+  const key = site + period;
   useEffect(() => {
     let live = true;
-    const load = (fresh = false) => (SAMPLE ? Promise.resolve(sampleReport(days)) : api<Report>("report?" + query(site, days), fresh ? { cache: "reload" } : undefined))
+    const load = (fresh = false) => (SAMPLE ? Promise.resolve(sampleReport(period)) : api<Report>("report?" + query(site, period), fresh ? { cache: "reload" } : undefined))
       .then(report => { if (live) set({ key, report }); }, (e: ApiError) => { if (live) { set(old => old.key === key && old.report ? old : { key, error: e.code }); onError(e.code); } });
     // Longer periods hardly move in two minutes, and each load reads the whole period.
-    void load(again > 0); const t = setInterval(() => { if (!document.hidden) void load(); }, days === 1 ? 120_000 : 900_000);
+    void load(again > 0); const t = setInterval(() => { if (!document.hidden) void load(); }, isLive(period) ? 120_000 : 900_000);
     return () => { live = false; clearInterval(t); };
   }, [key, again]);
   return { report: state.key === key ? state.report : undefined, stale: state.report, error: state.key === key ? state.error : undefined, retry: useCallback(() => setAgain(n => n + 1), []) };

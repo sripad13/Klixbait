@@ -43,7 +43,7 @@ async function pages(db: D1Database, sites: string[], from: number, to: number, 
   if (stored) {
     const gap = "julianday(day) - julianday(published)";
     rows.push(...(await db.prepare(`SELECT site_id, path, CASE WHEN published IS NULL THEN NULL ${AGES.map(([, d], i) => d === Infinity ? `ELSE ${i}` : `WHEN ${gap} < ${d} THEN ${i}`).join(" ")} END AS age, max(origin) AS origin, max(title) AS title, max(author) AS author, max(section) AS section, max(missing_at) AS missing_at, max(missing_from) AS missing_from,
-      1.0 * sum(lcp * timed) / nullif(sum(CASE WHEN lcp IS NOT NULL THEN timed END), 0) AS lcp, ${SUMS.map(c => `sum(${c}) AS ${c}`).join(", ")} FROM reading WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 GROUP BY 1, 2, 3 ORDER BY sum(views) DESC, path LIMIT 2500`).bind(JSON.stringify(sites), dayOf(from, offset)).all<Page>()).results);
+      1.0 * sum(lcp * timed) / nullif(sum(CASE WHEN lcp IS NOT NULL THEN timed END), 0) AS lcp, ${SUMS.map(c => `sum(${c}) AS ${c}`).join(", ")} FROM reading WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 AND day <= ?3 GROUP BY 1, 2, 3 ORDER BY sum(views) DESC, path LIMIT 2500`).bind(JSON.stringify(sites), dayOf(from, offset), dayOf(to, offset)).all<Page>()).results);
   }
   for (const [site, at] of live) if (at <= to) {
     const [now, fast] = await db.batch<Page>([db.prepare(PAGES).bind(site, at, to + 1, offset * 60_000, 2500), db.prepare(SPEED).bind(site, at, to + 1, offset * 60_000)]);
@@ -86,7 +86,7 @@ export async function games(db: D1Database, sites: string[], from: number, to: n
 export async function onePageTotals(db: D1Database, site: string, path: string, from: number, to: number, offset: number): Promise<{ views: number; visits: number; title: string | null }> {
   const at = (await liveFrom(db, [site], from, offset)).get(site)!, empty = { views: 0, visits: 0, title: null };
   const [old, now] = await db.batch<{ views: number; visits: number; title: string | null }>([
-    db.prepare("SELECT coalesce(sum(views), 0) AS views, coalesce(sum(visits), 0) AS visits, max(title) AS title FROM reading WHERE site_id = ?1 AND day >= ?2 AND path = ?3").bind(site, at > from ? dayOf(from, offset) : "9999", path),
+    db.prepare("SELECT coalesce(sum(views), 0) AS views, coalesce(sum(visits), 0) AS visits, max(title) AS title FROM reading WHERE site_id = ?1 AND day >= ?2 AND day <= ?4 AND path = ?3").bind(site, at > from ? dayOf(from, offset) : "9999", path, dayOf(to, offset)),
     db.prepare(`SELECT count(*) AS views, count(DISTINCT session_id) AS visits, max(page_title) AS title FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND path = ?4 AND ${HUMAN} AND event_type = 'pageview'`).bind(site, at, to, path)]);
   const a = old!.results[0] ?? empty, b = now!.results[0] ?? empty; return { views: a.views + b.views, visits: a.visits + b.visits, title: b.title ?? a.title };
 }
@@ -94,7 +94,7 @@ export async function onePageTotals(db: D1Database, site: string, path: string, 
 export async function titles(db: D1Database, sites: string[], hosts: Record<string, string>, from: number, to: number, offset: number): Promise<Map<string, string>> {
   const live = await liveFrom(db, sites, from, offset), out = new Map<string, string>();
   const add = (rows: { site_id: string; path: string; title: string | null }[]) => { for (const r of rows) if (r.title) out.set((r.site_id === sites[0] ? "" : hosts[r.site_id]!) + r.path, r.title); };
-  add((await db.prepare("SELECT site_id, path, max(title) AS title FROM reading WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 AND title IS NOT NULL GROUP BY 1, 2 ORDER BY sum(views) DESC LIMIT 1000").bind(JSON.stringify(sites), dayOf(from, offset)).all<{ site_id: string; path: string; title: string }>()).results);
-  for (const [site, at] of live) add((await db.prepare("SELECT ?1 AS site_id, path, max(page_title) AS title FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND event_type = 'pageview' GROUP BY path LIMIT 1000").bind(site, at, to).all<{ site_id: string; path: string; title: string | null }>()).results);
+  add((await db.prepare("SELECT site_id, path, max(title) AS title FROM reading WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 AND day <= ?3 AND title IS NOT NULL GROUP BY 1, 2 ORDER BY sum(views) DESC LIMIT 1000").bind(JSON.stringify(sites), dayOf(from, offset), dayOf(to, offset)).all<{ site_id: string; path: string; title: string }>()).results);
+  for (const [site, at] of live) if (at <= to) add((await db.prepare("SELECT ?1 AS site_id, path, max(page_title) AS title FROM events WHERE site_id = ?1 AND received_at >= ?2 AND received_at <= ?3 AND event_type = 'pageview' GROUP BY path LIMIT 1000").bind(site, at, to).all<{ site_id: string; path: string; title: string | null }>()).results);
   return out;
 }

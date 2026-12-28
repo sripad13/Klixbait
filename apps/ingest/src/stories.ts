@@ -34,7 +34,7 @@ export async function storeStories(db: D1Database, site: string, day: string, of
 }
 
 /** The first 24 hours of each story, against the median of the site's other stories at the same age. */
-export async function stories(db: D1Database, sites: string[], from: number, now: number, offset: number): Promise<Story[]> {
+export async function stories(db: D1Database, sites: string[], from: number, now: number, offset: number, to = now): Promise<Story[]> {
   type Shown = { title: string | null; start: number; per: number[]; source: string | null; kind: string | null; most: number | null; seconds: number | null }; const found = new Map<string, Shown>();
   // Kept stories: our own, and from Google Analytics until there are enough of those.
   const kept = await db.prepare(`SELECT ${PAGE} AS name, title, start, hours, source, kind, most, seconds FROM ga_stories WHERE ${SITES} AND start >= ?2`).bind(JSON.stringify(sites), now - HISTORY).all<{ name: string; hours: string } & Omit<Shown, "per">>();
@@ -47,7 +47,7 @@ export async function stories(db: D1Database, sites: string[], from: number, now
   /** Views by the end of each hour; [0] is the start. */
   const curve = (per: number[]) => per.reduce((a, n) => [...a, a[a.length - 1]! + n], [0]);
   const all = [...found].map(([name, s]) => ({ name, ...s, sum: curve(s.per), done: now - s.start >= DAY })), past = all.filter(s => s.done);
-  return all.filter(s => s.start >= from || !s.done).sort((a, b) => b.start - a.start).slice(0, 100).map(s => {
+  return all.filter(s => s.start <= to && (s.start >= from || (!s.done && to === now))).sort((a, b) => b.start - a.start).slice(0, 100).map(s => {
     const others = past.filter(o => o.name !== s.name), age = Math.min(24, (now - s.start) / HOUR), h = Math.min(23, Math.floor(age));
     const usual = others.length >= MIN_STORIES ? Array.from({ length: 25 }, (_, i) => median(others.map(o => o.sum[i]!))) : null;
     return {

@@ -1,6 +1,5 @@
 import type { LiveVisitor, Report, Totals } from "./types.ts";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-export const RANGES = [1, 7, 30, 90];
 export const LIVE_MS = 10 * 60_000;
 
 // ?1 is a JSON list of site ids, the main one first. Pages of the others carry their address, so "/" stays unambiguous.
@@ -20,9 +19,9 @@ export function periodStart(days: number, offset: number, now: number): number {
   return Math.floor((now + shift) / step) * step - shift - ((days === 1 ? 24 : days) - 1) * step;
 }
 /** `offset` is the viewer's UTC offset in minutes, so days start at their midnight. */
-export async function report(db: D1Database, sites: string[], days: number, offset: number, now: number): Promise<Report> {
-  const step = days === 1 ? HOUR : DAY, count = days === 1 ? 24 : days;
-  const from = periodStart(days, offset, now), to = now, before = from - (now - from);
+export const report = (db: D1Database, sites: string[], days: number, offset: number, now: number): Promise<Report> => { const from = periodStart(days, offset, now); return reportOver(db, sites, from, now, from - (now - from), days === 1 ? HOUR : DAY, days === 1 ? 24 : days); };
+/** Straight from the visits. `before`: where the stretch to compare with starts; it is as long as this one. */
+export async function reportOver(db: D1Database, sites: string[], from: number, to: number, before: number, step: number, count: number): Promise<Report> {
   // One row per visit, taken from its first event: min() makes SQLite return that row's other columns.
   const visits = `WITH v AS (SELECT session_id, min(client_ts) AS first, source, source_kind, campaign, ${PAGE} AS page, origin, country, device, browser, ${READER} AS reader FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN} GROUP BY session_id) `;
   const where = `FROM events WHERE ${SITES} AND received_at >= ?2 AND received_at <= ?3 AND ${HUMAN}`;
@@ -30,7 +29,7 @@ export async function report(db: D1Database, sites: string[], days: number, offs
   const totals = `SELECT count(*) AS visits, coalesce(sum(p), 0) AS views, coalesce(sum(c), 0) AS events, coalesce(sum(p = 1 AND c = 0), 0) AS bounces, avg(CASE WHEN p > 1 THEN span END) / 1000.0 AS seconds FROM (SELECT sum(event_type = 'pageview') AS p, sum(event_type = 'custom') AS c, max(client_ts) - min(client_ts) AS span ${where} GROUP BY session_id)`;
   const run = (sql: string, a = from, b = to, ...more: unknown[]) => db.prepare(sql).bind(JSON.stringify(sites), a, b, ...more);
   const res = await db.batch<Record<string, unknown>>([
-    run(totals), run(totals, before, from - 1),
+    run(totals), run(totals, before, Math.min(before + to - from, from - 1)),
     run(`SELECT CAST((received_at - ?2) / ?4 AS INTEGER) AS i, count(DISTINCT session_id) AS visits, sum(event_type = 'pageview') AS views ${where} GROUP BY 1`, from, to, step),
     run(`${visits}SELECT coalesce(source, 'Direct') AS name, coalesce(source_kind, 'direct') AS kind, count(*) AS n FROM v GROUP BY 1, 2 ORDER BY n DESC, name LIMIT 50`),
     run(top("campaign")),
@@ -43,7 +42,7 @@ export async function report(db: D1Database, sites: string[], days: number, offs
   const rows = <T,>(i: number) => res[i]!.results as T[];
   const found = new Map(rows<{ i: number; visits: number; views: number }>(2).map(r => [r.i, r]));
   return {
-    from, to, step, unit: days === 1 ? "hour" : "day", lastYear: null, totals: rows<Totals>(0)[0]!, previous: rows<Totals>(1)[0]!,
+    from, to, step, unit: step === HOUR ? "hour" : "day", lastYear: null, totals: rows<Totals>(0)[0]!, previous: rows<Totals>(1)[0]!,
     series: Array.from({ length: count }, (_, i) => ({ t: from + i * step, visits: found.get(i)?.visits ?? 0, views: found.get(i)?.views ?? 0 })),
     sources: rows(3), campaigns: rows(4), pages: rows(5), entries: rows(6), events: rows(7), exits: rows(8), countries: rows(9), devices: rows(10), browsers: rows(11), sites: rows(12), readers: rows(13),
   };
