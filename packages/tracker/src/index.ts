@@ -15,9 +15,12 @@ function createId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 /** Origin + path (+ campaign params), no hash, capped to the server's limit. */
+/** From `data-known`: the only words that may be sent from an address. For apps whose addresses hold names or keys. */
+let known: Set<string> | undefined;
+const place = (path: string) => known ? path.split("/").map(p => !p || known!.has(p) ? p : "*").join("/") : path;
 function cleanUrl(raw: string, keepParams: boolean): string | undefined {
   try {
-    const u = new URL(raw); const out = new URL(u.origin + u.pathname);
+    const u = new URL(raw); const out = new URL(u.origin + (u.origin === location.origin ? place(u.pathname) : u.pathname));
     if (keepParams) for (const key of KEPT_PARAMS) { const v = u.searchParams.get(key); if (v) out.searchParams.set(key, v.slice(0, 120)); }
     const s = out.toString(); return s.length <= 2048 ? s : undefined;
   } catch { return undefined; }
@@ -127,16 +130,17 @@ export class Klixbait {
     // A game's own taps would drown out the rest of the page.
     if (name === "game_start") this.playing = true; else if (name === "game_end") this.playing = false;
     if (!name || name.length > 80 || !url || location.pathname.length > 1024) return;
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: location.pathname, properties: safeProperties(properties) });
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: place(location.pathname), properties: safeProperties(properties) });
   }
   page(): void { this.trackPage(); }
   private trackPage(): void {
     const url = cleanUrl(location.href, true);
-    if (!url || url === this.lastUrl || location.pathname.length > 1024) return;
-    const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = url; this.playing = false;
-    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: location.pathname, scroll: 0, seconds: 0, taps: [], rage: [], dead: [] }; this.near = [];
+    const at = location.pathname + "?" + (url?.split("?")[1] ?? "");
+    if (!url || at === this.lastUrl || location.pathname.length > 1024) return;
+    const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = at; this.playing = false;
+    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: place(location.pathname), scroll: 0, seconds: 0, taps: [], rage: [], dead: [] }; this.near = [];
     this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: location.pathname, referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: document.title.slice(0, 200), properties: first ? pageInfo() : undefined, back: this.back }); this.back = undefined;
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: place(location.pathname), referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: place(location.pathname) === location.pathname ? document.title.slice(0, 200) : undefined, properties: first ? pageInfo() : undefined, back: this.back }); this.back = undefined;
   }
   private watchNavigation(): void {
     const onNavigation = () => this.trackPage();
@@ -226,6 +230,7 @@ if (typeof window !== "undefined") {
   const script = document.currentScript as HTMLScriptElement | null;
   const endpoint = script?.dataset.endpoint || (script?.src && new URL("/v1/collect", script.src).href);
   found = script?.dataset.found !== undefined;
+  if (script?.dataset.known !== undefined) known = new Set(script.dataset.known.split(" "));
   // The dashboard shows a page with its heatmap on top. That copy must not count as a visit.
   // The frame's name lasts when the page inside it moves on by itself.
   if ((location.hash === "#kb-map" || window.name === "kb-map") && window.parent !== window && script?.src) {
