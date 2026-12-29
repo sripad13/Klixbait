@@ -12,6 +12,7 @@ import { readers, SearchView, StoriesView } from "./signals";
 import { AccountView, AddSite, SignIn } from "./Account";
 import { HistoryView } from "./History";
 import PageView from "./PageView";
+import { against, isPeriod, PeriodPick, within, type Period } from "./Period";
 import logo from "/icon.svg";
 
 const Landing = lazy(() => import("./Landing"));
@@ -24,10 +25,8 @@ const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to
 /** Five in the top bar; the rest open from "More", grouped by the question they answer. */
 const NAV: View[] = ["overview", "realtime", "pages", "games", "sources"], REST: [string, View[]][] = [["Content", ["stories", "compare", "goals"]], ["Readers", ["search", "audience"]], ["Site", ["health", "sharing", "history", "account"]]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
-const SHORT = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"]] as const, RANGES = [...SHORT, [365, "12 months"]] as const;
-/** Reading details are kept for 90 days, so only views built on visits offer the year. */
+/** Built on visits alone, so they can show more than three months. */
 const YEAR_VIEWS: View[] = ["overview", "pages", "sources", "audience"];
-const periodName = (days: number) => days === 1 ? "24 hours" : days === 365 ? "12 months" : `${days} days`;
 type Place = { view: View; part?: string; page?: string; share?: string };
 function here(): Place {
   const h = location.hash.slice(1); if (h.startsWith("share=")) return { view: "overview", share: h.slice(6) };
@@ -39,17 +38,24 @@ function here(): Place {
 const Kpi = ({ name, children, title }: { name: string; children: ReactNode; title?: string }) => <div title={title}><dt>{name}</dt><dd>{children}</dd></div>;
 const HeroList = ({ title, items, go }: { title: string; items: Item[]; go?: string }) => <section><h2>{go ? <a href={go}>{title}</a> : title}</h2><ol>{items.map(i => <li key={i.key}>{i.href ? <a href={i.href}>{i.label}</a> : <span>{i.label}</span>}<b>{num.format(i.n)}</b></li>)}</ol></section>;
 /** The headline: how many came, set over the globe they came from. `site` is missing in a shared report, which has no live map and no links. */
-function Hero({ r, days, setDays, site, onError }: { r: Report; days: number; setDays(d: number): void; site?: Site; onError?(code: string): void }) {
-  const [metric, setMetric] = useState<Metric>("visits"), label = useLabel(), t = r.totals, was = r.previous, { began } = shownSeries(r), against = days === 365 ? "the year before" : `the ${periodName(days)} before`;
-  const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, day = (x: number) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(x), up = t.visits >= was.visits;
+/** Why there is no comparison, if there is none. */
+function Alone({ r, began, link }: { r: Report; began?: number; link: boolean }) {
+  const day = (x: number, more: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...more }).format(x);
+  if (r.unit === "hour" && r.began) return <span>No comparison yet: counting started on {day(r.began)} at {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(r.began)}</span>;
+  if (r.since) return <span>No comparison: your history starts on {day(Date.parse(r.since + "T12:00:00"), { year: "numeric" })}</span>;
+  return <span>{began ?? r.began ? `Tracking started on ${day((began ?? r.began)!)}` : "Comparisons start once there is an earlier period"}{link && <>. <a href="#history">Add earlier visits</a></>}</span>;
+}
+function Hero({ r, period, setPeriod, site, onError }: { r: Report; period: Period; setPeriod(p: Period): void; site?: Site; onError?(code: string): void }) {
+  const [metric, setMetric] = useState<Metric>("visits"), label = useLabel(), t = r.totals, was = r.previous, { began } = shownSeries(r);
+  const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, up = t.visits >= was.visits;
   const seen = readers(r), times = (name: string) => r.events.find(e => e.name === name)?.n ?? 0, played = times("game_start");
   const pages = r.pages.slice(0, 6).map(p => ({ key: p.name, label: <span>{label(p.name)}</span>, n: p.n, href: site && pageLink(p.name) }));
   return <section className={"hero night" + (site ? "" : " alone")}>
     {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
     <div className="hero-top">
       <strong className="count">{num.format(t.visits)}</strong>
-      <h1><span>Visits in the last</span> <span className="pick"><select aria-label="Period" value={days} onChange={e => setDays(Number(e.target.value))}>{RANGES.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select><ChevronDown /></span></h1>
-      <p className="verdict">{was.visits ? <b className={up ? "" : "down"}>{up ? "Up" : "Down"} {Math.abs((t.visits - was.visits) / was.visits * 100).toFixed(1)}% on {against}</b> : <span>{began ? `Tracking started on ${day(began)}` : "Comparisons start once there is an earlier period"}{site && !r.imported && <>. <a href="#history">Add earlier visits</a></>}</span>}{r.lastYear && <span>{t.visits >= r.lastYear.visits ? "Up" : "Down"} {Math.abs((t.visits - r.lastYear.visits) / r.lastYear.visits * 100).toFixed(0)}% on last year</span>}</p>
+      <div className="when"><h1>Visits</h1><PeriodPick value={period} onChange={setPeriod} sentence /></div>
+      <p className="verdict">{was.visits ? <b className={up ? "" : "down"}>{up ? "Up" : "Down"} {Math.abs((t.visits - was.visits) / was.visits * 100).toFixed(1)}% on {against(period)}</b> : <Alone r={r} began={began} link={!!site} />}{r.lastYear && <span>{t.visits >= r.lastYear.visits ? "Up" : "Down"} {Math.abs((t.visits - r.lastYear.visits) / r.lastYear.visits * 100).toFixed(0)}% on last year</span>}</p>
     </div>
     <dl className="hero-kpis">
       <Kpi name="Page views">{num.format(t.views)}<Change now={t.views} before={was.views} /></Kpi>
@@ -60,8 +66,8 @@ function Hero({ r, days, setDays, site, onError }: { r: Report; days: number; se
       {site && played > 0 && <Kpi name="Games played" title="Every start counts, also a second go by the same person.">{num.format(played)}<small className="was">{share(Math.min(times("game_end"), played), played)} finished</small></Kpi>}
     </dl>
     <div className="hero-lists"><HeroList title="Top pages" items={pages} go={site && "#pages"} /><HeroList title="Top sources" items={sources(r).slice(0, 6)} go={site && "#sources"} /></div>
-    <div className="hero-chart"><header><h2>{r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"}</h2><Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} /></header>
-      {site ? <NotedTrend r={r} metric={metric} site={site.id} onError={onError} /> : <Trend report={r} metric={metric} />}{hasImported(r) && <p className="from-ga"><i />From Google Analytics</p>}</div>
+    {r.series.length > 1 && <div className="hero-chart"><header><h2>{r.unit === "hour" ? "Hour by hour" : r.unit === "month" ? "Month by month" : "Day by day"}</h2><Choice label="Show" value={metric} onChange={setMetric} options={[["visits", "Visits"], ["views", "Page views"]]} /></header>
+      {site ? <NotedTrend r={r} metric={metric} site={site.id} onError={onError} /> : <Trend report={r} metric={metric} />}{hasImported(r) && <p className="from-ga"><i />From Google Analytics</p>}</div>}
   </section>;
 }
 function NotedTrend({ r, metric, site, onError }: { r: Report; metric: Metric; site: string; onError?(code: string): void }) {
@@ -87,9 +93,9 @@ function Login({ first, onDone }: { first?: string; onDone(): void }) {
 }
 
 function SharedReport({ secret }: { secret: string }) {
-  const [days, setDays] = useState(30), [state, set] = useState<{ data?: Shared; error?: string }>({});
-  useEffect(() => { let on = true; api<Shared>(`shared?days=${days}&offset=${minutesEast()}`, { headers: { "x-share": secret } }).then(data => { if (on) set({ data }); }, (e: ApiError) => { if (on) set({ error: e.code }); }); return () => { on = false; }; }, [secret, days]);
-  return <div className="app"><header className="topbar night"><Brand link={false} /><span className="for">{state.data?.site}</span><div className="tools"><ThemeButton /></div></header><main>{!state.data ? <Waiting error={state.error} what="the report" /> : <Titles value={new Map(state.data.report.pages.map(p => [p.name, p.title]))}><Hero r={state.data.report} days={days} setDays={setDays} /><div className="main"><div className="cols"><Ranked title="Countries" unit="Visits" items={places(state.data.report).slice(0, 10)} total={state.data.report.totals.visits} empty="No locations in this period." /><Ranked title="Devices" unit="Visits" items={plain(state.data.report.devices)} total={state.data.report.totals.visits} empty="No devices in this period." /><Ranked title="Websites" unit="Visits" items={plain(state.data.report.sites)} total={state.data.report.totals.visits} empty="One website." /></div><p className="foot">A view-only report made for {state.data.name}. Counted by Kliqbaits without cookies.</p></div></Titles>}</main></div>;
+  const [period, setPeriod] = useState<Period>("30"), [state, set] = useState<{ period?: Period; data?: Shared; error?: string }>({}), shown = state.period ?? period;
+  useEffect(() => { let on = true; api<Shared>(`shared?period=${period}&offset=${minutesEast()}`, { headers: { "x-share": secret } }).then(data => { if (on) set({ period, data }); }, (e: ApiError) => { if (on) set({ error: e.code }); }); return () => { on = false; }; }, [secret, period]);
+  return <div className="app"><header className="topbar night"><Brand link={false} /><span className="for">{state.data?.site}</span><div className="tools"><ThemeButton /></div></header><main>{!state.data ? <Waiting error={state.error} what="the report" /> : <Titles value={new Map(state.data.report.pages.map(p => [p.name, p.title]))}><Hero r={state.data.report} period={shown} setPeriod={setPeriod} /><div className="main"><div className="cols"><Ranked title="Countries" unit="Visits" items={places(state.data.report).slice(0, 10)} total={state.data.report.totals.visits} empty="No locations in this period." /><Ranked title="Devices" unit="Visits" items={plain(state.data.report.devices)} total={state.data.report.totals.visits} empty="No devices in this period." /><Ranked title="Websites" unit="Visits" items={plain(state.data.report.sites)} total={state.data.report.totals.visits} empty="One website." /></div><p className="foot">A view-only report made for {state.data.name}. Counted by Kliqbaits without cookies.</p></div></Titles>}</main></div>;
 }
 
 function MoreMenu({ view, fresh }: { view: View; fresh: boolean }) {
@@ -103,35 +109,34 @@ function MoreMenu({ view, fresh }: { view: View; fresh: boolean }) {
 }
 function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: string): void; onChange(): void; onSignOut(): void }) {
   const { sites } = me;
-  const [place, setPlace] = useState(here), [chosen, chooseDays] = useState(() => RANGES.find(([d]) => String(d) === recall("days"))?.[0] as number ?? 30), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
-  const setDays = (d: number) => { remember("days", String(d)); chooseDays(d); }, setSiteId = (id: string) => { remember("site", id); chooseSite(id); if (place.page) location.hash = "pages"; };
-  const site = sites.find(s => s.id === siteId)!, { view, page } = place, year = YEAR_VIEWS.includes(view) && page === undefined, days = chosen === 365 && !year ? 90 : chosen;
+  const [place, setPlace] = useState(here), [chosen, choose] = useState<Period>(() => { const p = recall("days") ?? ""; return isPeriod(p) ? p : "30"; }), [siteId, chooseSite] = useState(() => sites.find(s => s.id === recall("site"))?.id ?? sites[0]!.id);
+  const setPeriod = (p: Period) => { remember("days", p); choose(p); }, setSiteId = (id: string) => { remember("site", id); chooseSite(id); if (place.page) location.hash = "pages"; };
+  const site = sites.find(s => s.id === siteId)!, { view, page } = place, year = YEAR_VIEWS.includes(view) && page === undefined, period = year ? chosen : within(chosen);
   useEffect(() => { const f = () => { const p = here(); setPlace(p); if (!p.part) scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  const { report, stale, error, retry } = useReport(siteId, days, onError), { data: alerts } = useApi<Alert[]>("alerts?site=" + encodeURIComponent(siteId), onError);
+  const { report, stale, error, retry } = useReport(siteId, period, onError), { data: alerts } = useApi<Alert[]>("alerts?site=" + encodeURIComponent(siteId), onError);
   const newest = alerts?.[0]?.at ?? 0, [seen, setSeen] = useState(() => Number(recall("alerts")) || 0), fresh = newest > seen;
   useEffect(() => { if (view === "health" && newest > seen) { remember("alerts", String(newest)); setSeen(newest); } }, [view, newest, seen]);
   // The section grows into place as its figures load, so the page follows it for a moment.
   useEffect(() => { if (!place.part || !report) return; const go = () => document.getElementById(place.part!)?.scrollIntoView(); go(); const t = [200, 700].map(ms => setTimeout(go, ms)); return () => t.forEach(clearTimeout); }, [place, !report]);
   // Imported days don't show that the line of code works, so until a visit is counted here the code stays in view.
-  const silent = !!report && !(report.totals.own ?? report.totals.visits) && !(report.previous.own ?? report.previous.visits);
-  const never = useMemo(() => !SAMPLE && days === 90 && silent, [silent, days]);
+  const never = !SAMPLE && report?.began === null;
   const r = report ?? stale, titles = useMemo(() => new Map(r?.pages.map(p => [p.name, p.title])), [r]);
   if (view === "realtime") return <Suspense fallback={<div className="loading">Loading the map</div>}><Realtime site={site.name} siteId={site.id} onBack={() => { location.hash = "overview"; }} onError={onError} /></Suspense>;
   const link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
-  const props = { site: siteId, days, r: r!, onError }, body = () => {
+  const props = { site: siteId, period, r: r!, onError }, body = () => {
     if (view === "more") return <ul className="more-list">{(["stories", "goals", "sources", "search", "audience", "compare", "health", "sharing", "history", "account"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
     if (view === "account") return <AccountView me={me} onError={onError} onChange={onChange} onSignOut={onSignOut} />;
     if (view === "sharing") return <SharingView {...props} />;
     if (view === "history") return <HistoryView key={siteId} site={siteId} onError={onError} onDone={retry} />;
-    if (page !== undefined) return <PageView key={siteId + page} site={siteId} days={days} name={page} onError={onError} period={<Choice label="Period" value={days} onChange={setDays} options={SHORT} />} />;
+    if (page !== undefined) return <PageView key={siteId + page} site={siteId} period={period} name={page} onError={onError} pick={<PeriodPick value={period} onChange={setPeriod} long={false} />} />;
     if (!r) return <Waiting error={error} retry={retry} what="your report" />;
-    if (never || (!SAMPLE && silent && view === "overview")) return <Install site={site} change={me.owner ? undefined : () => void api("site", { method: "DELETE" }).then(onChange, (e: ApiError) => onError(e.code))} />;
+    if (never) return <Install site={site} change={me.owner ? undefined : () => void api("site", { method: "DELETE" }).then(onChange, (e: ApiError) => onError(e.code))} />;
     switch (view) {
       case "pages": return <PagesView {...props} />; case "stories": return <StoriesView {...props} />; case "search": return <SearchView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
-      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} days={days} alerts={alerts} onError={onError} />;
+      case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} period={period} alerts={alerts} onError={onError} />;
     }
   };
-  const hero = view === "overview" && !!r && !(never || (!SAMPLE && silent));
+  const hero = view === "overview" && !!r && !never;
   return <Titles value={titles}><div className="app">
     <header className="topbar night"><Brand />
       <div className="site">{sites.length > 1 ? <><select aria-label="Website" value={siteId} onChange={e => setSiteId(e.target.value)}>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select><ChevronDown /></> : <span>{site.name}</span>}</div>
@@ -140,9 +145,9 @@ function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: str
     </header>
     <nav className="bar night" aria-label="Reports">{BAR.map(v => link(v, v === view || (v === "more" && !BAR.includes(view))))}</nav>
     <main aria-busy={!report} className={report || !r ? undefined : "stale"}>
-      {hero && <Hero r={r} days={days} setDays={setDays} site={site} onError={onError} />}
+      {hero && <Hero r={r} period={period} setPeriod={setPeriod} site={site} onError={onError} />}
       <div className="main">
-        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && view !== "history" && view !== "account" && <Choice label="Period" value={days} onChange={setDays} options={year ? RANGES : SHORT} />}</div>}
+        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && view !== "history" && view !== "account" && <PeriodPick value={period} onChange={setPeriod} long={year} />}</div>}
         {body()}
       </div>
     </main>

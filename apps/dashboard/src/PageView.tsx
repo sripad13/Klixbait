@@ -4,6 +4,7 @@ import { PageName } from "./PageName";
 import { pageLabel } from "./pages";
 import { query, SAMPLE, useApi, type PageDetail } from "./data";
 import { Choice, Empty, Figures, length, num, pageLink, Ranked, Section, share, Waiting, type Item } from "./ui";
+import { type Period } from "./Period";
 
 type Mode = "scroll" | "taps" | "stuck";
 const spots = (seen: PageDetail["phone"], mode: Mode) => mode === "stuck" ? [...seen.rage, ...seen.dead] : seen.taps;
@@ -36,10 +37,10 @@ function Depth({ reach }: { reach: number[] }) {
 }
 
 const step = (x: { name: string | null; n: number }, none: string): Item => ({ key: x.name ?? "", label: x.name ? <PageName name={x.name} /> : <span className="quiet">{none}</span>, n: x.n, href: x.name ? pageLink(x.name) : undefined });
-export default function PageView({ site, days, name, onError, period }: { site: string; days: number; name: string; onError(code: string): void; period: ReactNode }) {
-  const { data: p, error, reload } = useApi<PageDetail>("page?" + query(site, days, "&name=" + encodeURIComponent(name)), onError);
+export default function PageView({ site, period, name, onError, pick }: { site: string; period: Period; name: string; onError(code: string): void; pick: ReactNode }) {
+  const { data: p, error, reload } = useApi<PageDetail>("page?" + query(site, period, "&name=" + encodeURIComponent(name)), onError);
   const [device, setDevice] = useState<"phone" | "wide">(), [mode, setMode] = useState<Mode>("scroll");
-  const back = <div className="title"><a className="back" href="#pages"><ArrowLeft />All pages</a>{period}</div>;
+  const back = <div className="title"><a className="back" href="#pages"><ArrowLeft />All pages</a>{pick}</div>;
   if (!p) return <>{back}<h1 className="page-name">{name}</h1><Waiting error={error} retry={reload} what="this page" /></>;
   const which = device ?? (p.phone.n >= p.wide.n ? "phone" : "wide"), seen = p[which], n = p.phone.n + p.wide.n, most = n ? (p.phone.reach[75]! * p.phone.n + p.wide.reach[75]! * p.wide.n) / n : null;
   const seconds = n ? ((p.phone.seconds ?? 0) * p.phone.n + (p.wide.seconds ?? 0) * p.wide.n) / n : null, left = p.after.find(a => a.name === null)?.n ?? 0, steps = p.after.reduce((a, x) => a + x.n, 0);
@@ -54,6 +55,6 @@ export default function PageView({ site, days, name, onError, period }: { site: 
     </Section>
     <div className="cols"><Ranked title="Before this page" unit="Times" items={p.before.map(x => step(x, "Started the visit here"))} empty="Nothing recorded." /><Ranked title="After this page" unit="Times" items={p.after.map(x => step(x, "Left this site"))} empty="Nothing recorded." />
       <Ranked title="Links to other addresses" unit="Times" items={p.out.map(x => ({ key: x.name, label: <span>{x.name}</span>, n: x.n, href: x.name.includes("/") ? pageLink(x.name) : undefined }))} empty="No one has followed a link to another address, such as your games, from here." /></div>
-    {steps > 0 && <p className="foot">{share(left, steps)} of the time, this is the last page of the visit.</p>}
+    {steps > 0 && <p className="foot">{share(left, steps)} of the time, this is the last page of the visit.{p.latest !== undefined && ` The pages before and after come from the site's latest ${num.format(p.latest)} page views.`}</p>}
   </>;
 }

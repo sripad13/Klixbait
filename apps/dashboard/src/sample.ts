@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 
 import type { Alert, Games, GoalResult, Group, ImportState, Insights, LiveVisitor as Visitor, Note, Member, PageDetail, Report, SearchWords, Share, Story, Bots } from "../../ingest/src/types";
+import { daysIn, type Period } from "./Period";
 const WINDOW_MS = 10 * 60_000;
 
 const CITIES: [string, string, number, number, string, number][] = [
@@ -67,26 +68,26 @@ export function useSampleVisitors(onArrive: (v: Visitor) => void): Visitor[] {
 }
 
 const share = (total: number, list: [string, number, string?][]) => list.map(([name, part, kind]) => ({ name, kind, n: Math.round(total * part) }));
-export function sampleReport(days: number): Report {
-  if (days === 365) {
-    const r = sampleReport(90), now = new Date(), series = Array.from({ length: 12 }, (_, i) => { const t = Date.UTC(now.getFullYear(), now.getMonth() - 11 + i, 15), visits = Math.round(41000 + i * 3400 + Math.sin(i * 1.7) * 7000) * (i === 11 ? now.getDate() / 31 : 1) | 0; return { t, visits, views: Math.round(visits * 2.35) }; });
+export function sampleReport(period: Period): Report {
+  if (period === "365" || daysIn(period) > 92) {
+    const r = sampleReport("90"), now = new Date(), series = Array.from({ length: 12 }, (_, i) => { const t = Date.UTC(now.getFullYear(), now.getMonth() - 11 + i, 15), visits = Math.round(41000 + i * 3400 + Math.sin(i * 1.7) * 7000) * (i === 11 ? now.getDate() / 31 : 1) | 0; return { t, visits, views: Math.round(visits * 2.35) }; });
     const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0), k = visits / r.totals.visits, up = <T extends { n: number }>(l: T[]) => l.map(x => ({ ...x, n: Math.round(x.n * k) }));
     return { ...r, from: series[0]!.t, step: 30 * 86_400_000, unit: "month", series, totals: { ...r.totals, visits, views, bounces: Math.round(visits * .41) }, previous: { ...r.previous, visits: Math.round(visits / 1.62), views: Math.round(views / 1.7), bounces: Math.round(visits / 1.62 * .47) }, lastYear: null, sources: up(r.sources), campaigns: up(r.campaigns), pages: up(r.pages), entries: up(r.entries), exits: up(r.exits), events: up(r.events), countries: up(r.countries), devices: up(r.devices), browsers: up(r.browsers) };
   }
-  const now = Date.now(), step = days === 1 ? 3_600_000 : 86_400_000; const start = new Date(now);
-  if (days === 1) start.setMinutes(0, 0, 0); else start.setHours(0, 0, 0, 0);
-  const count = days === 1 ? 24 : days, from = +start - (count - 1) * step;
+  const midnight = new Date().setHours(0, 0, 0, 0), dates = period.includes("..") ? period.split("..").map(d => +new Date(d + "T00:00:00")) as [number, number] : undefined, days = daysIn(period), hourly = days === 1, step = hourly ? 3_600_000 : 86_400_000;
+  const over = period === "yesterday" || (!!dates && dates[1] < midnight), now = over ? (dates ? dates[1] : midnight - 86_400_000) + 86_400_000 - 1 : Date.now(), begin = new Date(now); if (hourly) begin.setMinutes(0, 0, 0); else begin.setHours(0, 0, 0, 0);
+  const count = !hourly ? days : period === "1" || over ? 24 : begin.getHours() + 1, from = +begin - (count - 1) * step;
   const series = Array.from({ length: count }, (_, i) => {
     const t = from + i * step, d = new Date(t), wave = Math.sin(i * 12.9898) * 0.09 + Math.sin(i * 4.1) * 0.06;
-    const busy = days === 1 ? 0.25 + 0.75 * Math.max(0, Math.sin((d.getHours() - 6) / 18 * Math.PI)) : (d.getDay() % 6 ? 0.86 : 1.18);
+    const busy = hourly ? 0.25 + 0.75 * Math.max(0, Math.sin((d.getHours() - 6) / 18 * Math.PI)) : (d.getDay() % 6 ? 0.86 : 1.18);
     const part = i === count - 1 ? Math.max(0.05, (now - t) / step) : 1;
-    const visits = Math.round((days === 1 ? 210 : 2900) * busy * (0.78 + 0.32 * i / count + wave) * part);
+    const visits = Math.round((hourly ? 210 : 2900) * busy * (0.78 + 0.32 * i / count + wave) * part);
     return { t, visits, views: Math.round(visits * (2.35 + wave)) };
   });
   const visits = series.reduce((a, s) => a + s.visits, 0), views = series.reduce((a, s) => a + s.views, 0);
   const pages = share(views, [["/fpl-tips-gw15", .17], ["/man-united-transfer-news", .13], ["/f1-abu-dhabi-qualifying", .1], ["/", .09], ["/barcelona-injury-update", .075], ["/premier-league-table", .07], ["/champions-league-fixtures", .055], ["/ipl-auction-tracker", .05], ["/fpl-captain-picks", .04], ["/newsletter", .02], ["/about", .008], ["/football/transfer-round-up", .03], ["/football/derby-preview", .02], ["games.thesportzine.com/ipl-auction/", .018], ["games.thesportzine.com/ipl-auction/room-k3v9p", .002], ["games.thesportzine.com/ipl-auction/room-m7t2d", .001], ["games.thesportzine.com/solo-run/", .012]]);
   return {
-    from, to: now, step, ...(days > 1 && { imported: new Date(now - 19 * 86_400_000).toISOString().slice(0, 10) }), unit: days === 1 ? "hour" : "day", series, sites: [], lastYear: days === 1 ? null : { visits: Math.round(visits / 1.71), views: Math.round(views / 1.8), bounces: 0, events: 0, seconds: 139 },
+    from, to: now, over, step, began: Date.now() - 19 * 86_400_000, ...(days > 1 && { imported: new Date(now - 19 * 86_400_000).toISOString().slice(0, 10) }), unit: hourly ? "hour" : "day", series, sites: [], lastYear: hourly ? null : { visits: Math.round(visits / 1.71), views: Math.round(views / 1.8), bounces: 0, events: 0, seconds: 139 },
     totals: { visits, views, bounces: Math.round(visits * .41), events: Math.round(visits * .061), seconds: 168 },
     previous: { visits: Math.round(visits / 1.184), views: Math.round(views / 1.217), bounces: Math.round(visits / 1.184 * .45), events: Math.round(visits * .061 / 1.093), seconds: 151 },
     sources: share(visits, [["Google", .401, "search"], ["Direct", .2, "direct"], ["X", .114, "social"], ["Facebook", .074, "social"], ["Instagram", .054, "social"], ["ChatGPT", .042, "ai"], ["Reddit", .031, "social"], ["Bing", .024, "search"], ["Perplexity", .019, "ai"], ["newsnow.co.uk", .016, "referral"], ["mufc.thesportzine.com", .015, "own"], ["games.thesportzine.com", .008, "own"], ["Gemini", .012, "ai"], ["Claude", .009, "ai"], ["Copilot", .004, "ai"]]),
@@ -104,7 +105,7 @@ export function sampleReport(days: number): Report {
 
 const G = "games.thesportzine.com/";
 export function sampleData(path: string): unknown {
-  const [what, search] = path.split("?") as [string, string?], q = new URLSearchParams(search), days = Number(q.get("days")) || 30, r = sampleReport(days), now = Date.now();
+  const [what, search] = path.split("?") as [string, string?], q = new URLSearchParams(search), period = q.get("period") ?? "30", days = daysIn(period), r = sampleReport(period), now = Date.now();
   if (what === "insights") {
     const depth = [71, 58, 64, 47, 62, 55, 49, 66, 74, 38, 41, 60, 57, 63, 44, 40, 69], group = (name: string, pages: number, n: number, scroll: number, most: number, seconds: number): Group => ({ name, pages, n: Math.round(r.totals.views * n), visits: Math.round(r.totals.visits * n), scroll, most, seconds });
     return { pages: r.pages.map((p, i) => ({ name: p.name, n: Math.round(p.n * .93), scroll: depth[i] ?? 50, most: ((depth[i] ?? 50) - 18) / 100, seconds: 40 + (i * 37) % 130, lcp: 1300 + (i * 811) % 3400, timed: Math.round(p.n * .6) })), speed: { lcp: 2140, timed: Math.round(r.totals.views * .6) },

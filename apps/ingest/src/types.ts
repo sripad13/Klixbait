@@ -2,7 +2,7 @@
 export type Count = { name: string; kind?: string | null; n: number };
 export type Totals = { visits: number; views: number; /** visits with one page and nothing else */ bounces: number; events: number; seconds: number | null; /** visits Kliqbaits counted itself, when some of `visits` were imported; bounces only make sense against these */ own?: number };
 export type Report = {
-  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null; /** the last day that came only from Google Analytics, and the first */ imported?: string; since?: string;
+  from: number; to: number; step: number; unit: "hour" | "day" | "month"; totals: Totals; previous: Totals; /** the same days a year earlier, once there is a year of history */ lastYear: Totals | null; /** the last day that came only from Google Analytics, and the first */ imported?: string; since?: string; /** the first visit counted here, null if there is none yet */ began?: number | null; /** the period lies in the past */ over?: boolean;
   series: { t: number; visits: number; views: number }[];
   /** Visits per web address: one entry unless other sites are reported inside this one. */ sites: Count[];
   sources: Count[]; campaigns: Count[]; pages: (Count & { visits: number; /** as the page calls itself; missing in the 12-month view */ title?: string | null })[]; entries: Count[]; exits: Count[]; events: Count[]; countries: Count[]; devices: Count[]; browsers: Count[];
@@ -25,7 +25,7 @@ export type Share = { id: string; name: string; created: number };
 export type Shared = { site: string; name: string; report: Report };
 type Seen = { n: number; /** percent of readers who got to each percent of the page, 0 to 100 */ reach: number[]; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; seconds: number | null };
 /** In `before` and `after`, a null name means the visit began or ended here. */
-export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
+export type PageDetail = { name: string; url: string; title: string | null; views: number; visits: number; phone: Seen; wide: Seen; before: { name: string | null; n: number }[]; /** before and after come from this many of the latest views, on a busy site */ latest?: number; after: { name: string | null; n: number }[]; out: { name: string; n: number }[] };
 export type Note = { id: string; day: string; text: string };
 /** Visits that look automated and are left out of every other number. `kinds`: auto, network, still. */
 export type Bots = { visits: number; people: number; kinds: Count[]; networks: Count[]; pages: Count[]; countries: Count[]; sources: Count[] };

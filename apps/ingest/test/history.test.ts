@@ -3,15 +3,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
-import { addDays, addNote, dayOf, dayStart, lastYear, notes, rollUp, yearReport, dayPart } from "../src/history.ts";
-import { insights, onePage } from "../src/insights.ts";
+import { addNote, daysReport, lastYear, notes, rollUp } from "../src/history.ts";
+import { addDays, dayOf, dayPart, dayStart } from "../src/day.ts";
+import { onePage } from "../src/insights.ts";
+import { insights } from "../src/reading.ts";
 import { report } from "../src/report.ts";
+const yearReport = (db: D1Database, ids: string[], hosts: Record<string, string>, offset: number, now: number) => daysReport(db, ids, hosts, 365, offset, now);
 
 const SITE = "https://a.example", GAMES = "https://g.example", SITES = { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" } }, IDS = ["site_a", "site_g"], HOSTS = { site_a: "a.example", site_g: "g.example" }, IST = 330;
 const NOW = Date.UTC(2026, 11, 28, 6), HOUR = 3_600_000, DAY = 24 * HOUR;
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events", "0002_context", "0003_insights", "0004_history", "0005_signals", "0006_accounts", "0007_import"]) db.exec(readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), "utf8"));
+  for (const f of ["0001_events", "0002_context", "0003_insights", "0004_history", "0005_signals", "0006_accounts", "0007_import", "0008_summaries"]) db.exec(readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => /^\s*INSERT/.test(sql) ? (db.prepare(sql).run(...args as never[]), { results: [] }) : { results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) },

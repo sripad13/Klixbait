@@ -1,9 +1,9 @@
 // History from Google Analytics: only for days before Kliqbaits counted its first visit, so nothing is ever counted twice.
 import { sourceName } from "./context.ts";
 import { googleReady, openBox, type GoogleEnv } from "./google.ts";
-import { addDays, dayOf, dayPart, yearBefore } from "./history.ts";
+import { addDays, dayOf } from "./day.ts";
 import { originOf, type Site } from "./index.ts";
-import type { Count, ImportState, Report, Totals } from "./types.ts";
+import type { ImportState } from "./types.ts";
 const ADMIN = "https://analyticsadmin.googleapis.com/v1beta", DATA = "https://analyticsdata.googleapis.com/v1beta", DAY = 86_400_000, HOUR = 3_600_000;
 export const MONTHS = 24;
 /** Lists are kept per day for the views that count in days, and per month before that: the 12-month view needs no more, and it saves many rows. */
@@ -128,29 +128,10 @@ export async function importStories(env: GoogleEnv, access: string, id: string, 
   return Math.max(0, fresh.length - (part + 1) * STORIES_AT_ONCE);
 }
 export async function forgetImport(db: D1Database, ids: string[]): Promise<void> {
-  for (const [id, d] of await covered(db, ids)) await db.batch([db.prepare("DELETE FROM daily WHERE site_id = ? AND day <= ?").bind(id, d.to), db.prepare("DELETE FROM ga_stories WHERE site_id = ?").bind(id), db.prepare("DELETE FROM settings WHERE key = ?").bind("history:" + id)]);
+  for (const [id, d] of await covered(db, ids)) await db.batch([db.prepare("DELETE FROM daily WHERE site_id = ? AND day <= ?").bind(id, d.to), db.prepare("DELETE FROM ga_stories WHERE site_id = ? AND own = 0").bind(id), db.prepare("DELETE FROM settings WHERE key = ?").bind("history:" + id)]);
 }
 
-/** Puts the imported days into a report that counts in days. `own` keeps Kliqbaits' own visits apart, for the figures Google has no equal of. */
-export async function withImport(db: D1Database, ids: string[], hosts: Record<string, string>, r: Report, days: number, offset: number): Promise<Report> {
-  const had = await covered(db, ids); if (!had.size || r.unit === "hour") return r; const to = [...had.values()].map(h => h.to).sort().reverse()[0]!;
-  // One site may start here later than another; a day counts as imported only while none had started.
-  const imported = [...had.values()].map(h => h.to).sort()[0]!, since = [...had.values()].map(h => h.from).sort()[0]!, none: Totals = { visits: 0, views: 0, bounces: 0, events: 0, seconds: null };
-  const from = dayOf(r.from, offset), before = r.unit === "month" ? yearBefore(from) : addDays(from, -days);
-  // An earlier period that Google only partly covers would make any growth look huge, so it isn't compared.
-  const fair = (t: Totals) => since > before ? none : t;
-  if (r.unit === "month") return { ...r, imported, since, previous: fair(r.previous) }; if (to < before) return r;
-  const { results } = await db.prepare("SELECT site_id, dim, day, name, kind, visits, views FROM daily WHERE site_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 AND day <= ?3 AND (day >= ?4 OR dim = 'total')").bind(JSON.stringify(ids), before, to, from).all<Entry & { site_id: string }>();
-  const rows = results.filter(e => e.day <= (had.get(e.site_id)?.to ?? "")), now = rows.filter(e => e.day >= from), add = (t: Totals, list: Entry[]): Totals => ({ ...t, own: t.visits, visits: t.visits + list.reduce((a, e) => a + e.visits, 0), views: t.views + list.reduce((a, e) => a + e.views, 0) });
-  // Today isn't over, so the period before starts equally late on its first day.
-  const share = dayPart(r.to, offset), earlier = rows.filter(e => e.day < from && e.dim === "total").map(e => e.day === before ? { ...e, visits: Math.round(e.visits * share), views: Math.round(e.views * share) } : e);
-  const totals = now.filter(e => e.dim === "total"), merge = <T extends Count>(list: T[], dim: string, limit = 50, by: "visits" | "views" = "visits"): T[] => {
-    const out = new Map(list.map(x => [(x.kind ?? "") + " " + x.name, { ...x } as T & { visits?: number }]));
-    for (const e of now) if (e.dim === dim) { const name = (dim === "page" || dim === "entry") && e.site_id !== ids[0] ? hosts[e.site_id] + e.name : e.name, key = e.kind + " " + name, x = out.get(key); if (x) { x.n += e[by]; if (dim === "page") x.visits! += e.visits; } else out.set(key, { name, n: e[by], ...(e.kind && { kind: e.kind }), ...(dim === "page" && { visits: e.visits }) } as unknown as T & { visits?: number }); }
-    return [...out.values()].sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1)).slice(0, limit);
-  };
-  const per = new Map<string, { visits: number; views: number }>(); for (const e of totals) { const d = per.get(e.day) ?? { visits: 0, views: 0 }; per.set(e.day, { visits: d.visits + e.visits, views: d.views + e.views }); }
-  const sites = new Map(r.sites.map(s => [s.name, s.n])); for (const e of totals) sites.set(hosts[e.site_id]!, (sites.get(hosts[e.site_id]!) ?? 0) + e.visits);
-  return { ...r, imported, since, totals: add(r.totals, totals), previous: fair(add(r.previous, earlier)), series: r.series.map(p => { const d = per.get(dayOf(p.t, offset)); return d ? { t: p.t, visits: p.visits + d.visits, views: p.views + d.views } : p; }),
-    sources: merge(r.sources, "source"), campaigns: merge(r.campaigns, "campaign"), pages: merge(r.pages, "page", 1000, "views"), entries: merge(r.entries, "entry"), countries: merge(r.countries, "country"), devices: merge(r.devices, "device"), browsers: merge(r.browsers, "browser"), sites: [...sites].map(([name, n]) => ({ name, n })).filter(s => s.n).sort((a, b) => b.n - a.n) };
+/** The days that hold only imported figures. One site may start here later than another; a day counts as imported while none had started. */
+export async function coverage(db: D1Database, ids: string[]): Promise<{ imported: string; since: string } | undefined> {
+  const had = [...(await covered(db, ids)).values()]; return had.length ? { imported: had.map(h => h.to).sort()[0]!, since: had.map(h => h.from).sort()[0]! } : undefined;
 }

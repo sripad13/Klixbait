@@ -54,7 +54,7 @@ test("suspected bots are left out of the numbers and listed on their own", async
   add(db, { path: "/a", country: "IN" }); add(db, { path: "/a", bot: "quiet" }); add(db, { path: "/a", bot: "quiet", at: NOW - 60_000 });
   add(db, { path: "/b", bot: "auto", country: "US" }); add(db, { path: "/b", bot: "network Amazon", country: "US" }); add(db, { path: "/", site_id: "site_g", origin: GAMES, bot: "network OVH", at: NOW - 60_000 });
   await settle(DB, IDS, NOW);
-  const r = await report(DB, IDS, 7, 0, NOW), b = await bots(DB, IDS, NOW - 7 * DAY, NOW);
+  const r = await report(DB, IDS, 7, 0, NOW), b = await bots(DB, IDS, { site_a: "a.example", site_g: "games.a.example" }, NOW - 7 * DAY, NOW);
   assert.equal(r.totals.visits, 2); assert.deepEqual(r.pages.map(p => [p.name, p.n]), [["/a", 2]]); assert.equal((await live(DB, IDS, NOW)).length, 1);
   assert.deepEqual([b.visits, b.people], [4, 2]); assert.deepEqual(b.kinds.map(k => [k.name, k.n]), [["network", 2], ["auto", 1], ["still", 1]]);
   assert.deepEqual(b.networks.map(k => k.name), ["Amazon", "OVH"]); assert.deepEqual(b.pages.map(k => [k.name, k.n]), [["/b", 2], ["/a", 1], ["games.a.example/", 1]]); assert.deepEqual(b.countries.map(k => [k.name, k.n]), [["US", 2]]);

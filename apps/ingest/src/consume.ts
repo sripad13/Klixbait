@@ -19,7 +19,9 @@ export async function consume(batch: MessageBatch<EventBatchMessage>, env: { DB:
       msg.ack();
     } catch (error) {
       console.error("kliqbaits: D1 write failed, will retry", msg.id, error);
-      msg.retry({ delaySeconds: 30 });
+      // Past the free plan's daily allowance nothing can be written until midnight UTC. The visits wait here until then.
+      const now = Date.now(), midnight = Math.ceil(now / 86_400_000) * 86_400_000;
+      msg.retry({ delaySeconds: /limit|exceed/i.test(String(error)) ? Math.round((midnight - now) / 1000) + 300 + Math.floor(Math.random() * 600) : 30 });
     }
   }
 }

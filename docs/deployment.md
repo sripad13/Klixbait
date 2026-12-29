@@ -54,4 +54,4 @@ Nothing to set up. The Worker makes its own signing key on first use and keeps i
 
 Never put tokens or secrets in Git.
 
-Database allowance: with 300 events a day and 90 days of data, opening the overview reads about 1.1 million rows (measured with D1's local engine). The free plan stops all queries, counting included, after 5 million a day. Reports of 7 days and more are kept for 15 minutes to stay under it; move to Workers Paid before traffic grows.
+Database allowance: the free plan stops all queries, counting included, after 5 million rows read or 100,000 written a day. Finished days are therefore summed up once, at night (`daily`, `reading`, `ga_stories`), and reports read those plus today's visits. Measured with D1's local engine: an overview reads about 67,000 rows at 300 views a day, 282,000 at 3,000 and 842,000 at 10,000, however long the site has been counted. A page view writes about 6 rows. `DAILY_READS` in wrangler.jsonc is the budget: past its share the dashboard shows its last copy, so reports can never stop the counting. Set it to 0 after moving to Workers Paid. Run `migrations/0008_summaries.sql` before deploying this version.

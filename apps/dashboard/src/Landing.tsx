@@ -12,7 +12,7 @@ import { signInOptions, type Options } from "./Account";
 import logo from "/icon.svg";
 import "./realtime/realtime.css";
 import "./landing.css";
-const nothing = () => {}, TITLES = new Map(sampleReport(30).pages.map(p => [p.name, p.title]));
+const nothing = () => {}, TITLES = new Map(sampleReport("30").pages.map(p => [p.name, p.title]));
 
 /** The product's own globe, fed with made-up visitors and labelled so. */
 function SampleGlobe() {

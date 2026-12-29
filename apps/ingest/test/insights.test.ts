@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
-import { addGoal, addShare, check, games, goals, insights, onePage, sharedReport } from "../src/insights.ts";
+import { addGoal, addShare, check, goals, onePage, sharedReport } from "../src/insights.ts";
+import { games, insights } from "../src/reading.ts";
+import { rollUp } from "../src/history.ts";
 import { report } from "../src/report.ts";
 
 const SITE = "https://a.example", GAMES = "https://games.a.example", SITES = { site_a: SITE, site_g: { origin: GAMES, part_of: "site_a" } }, IDS = ["site_a", "site_g"];
 const NOW = Date.UTC(2026, 11, 28, 3, 41), HOUR = 3_600_000, DAY = 24 * HOUR, FROM = NOW - 7 * DAY;
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql", "0006_accounts.sql", "0007_import.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
+  for (const f of ["0001_events.sql", "0002_context.sql", "0003_insights.sql", "0004_history.sql", "0005_signals.sql", "0006_accounts.sql", "0007_import.sql", "0008_summaries.sql"]) db.exec(readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => ({ results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) }),
@@ -109,14 +111,14 @@ test("one page shows reach, taps by device and the steps around it", async () =>
 
 test("alerts fire once for silence and for a page taking off", async () => {
   const { db, DB } = d1();
-  for (let d = 1; d <= 7; d++) for (let i = 0; i < 12; i++) add(db, { at: NOW - d * DAY - i * 60_000, session_id: `q${d}${i}` });
+  for (let d = 1; d <= 7; d++) for (let i = 0; i < 12; i++) add(db, { at: NOW - d * DAY - HOUR - i * 60_000, session_id: `q${d}${i}` });
   for (let i = 0; i < 40; i++) add(db, { site_id: "site_g", origin: GAMES, path: "/hot/", session_id: "h" + i, at: NOW - 60_000 });
-  const first = await check({ DB }, IDS, NOW);
+  await rollUp(DB, IDS, 0, NOW); await rollUp(DB, IDS, 0, NOW); const first = await check({ DB, SITES }, IDS, NOW);
   assert.deepEqual(first.map(a => a.kind).sort(), ["rise", "silent", "week"]); assert.match(first.find(a => a.kind === "rise")!.detail, /games\.a\.example\/hot\/ had 40 views/);
-  assert.deepEqual(await check({ DB }, IDS, NOW), []);
+  assert.deepEqual(await check({ DB, SITES }, IDS, NOW), []);
 });
 test("a site with little traffic never raises an alarm", async () => {
-  const { db, DB } = d1(); add(db, { at: NOW - 2 * DAY }); assert.deepEqual((await check({ DB }, IDS, NOW + 5 * HOUR)), []);
+  const { db, DB } = d1(); add(db, { at: NOW - 2 * DAY }); await rollUp(DB, IDS, 0, NOW); assert.deepEqual((await check({ DB, SITES }, IDS, NOW + 5 * HOUR)), []);
 });
 
 test("a share link opens its own site only, hides rooms, and stops when removed", async () => {

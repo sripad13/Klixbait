@@ -6,6 +6,7 @@ import { PageName } from "./PageName";
 import { num, pageLink, places, plain, share } from "./ui";
 import { Against, readers, storyLabel, times } from "./signals";
 import { Meter, speed } from "./views";
+import { within, type Period } from "./Period";
 
 function Panel({ title, go, wide, children }: { title: string; go?: [string, string]; wide?: boolean; children: ReactNode }) {
   return <section className={"panel" + (wide ? " wide" : "")}><header><h2>{title}</h2>{go && <a href={go[0]} aria-label={go[1]} title={go[1]}><ArrowRight /></a>}</header>{children}</section>;
@@ -15,8 +16,8 @@ const Line = ({ label, children, href }: { label: ReactNode; children: ReactNode
 const Status = ({ state, children }: { state: "good" | "fair" | "bad"; children: ReactNode }) => <span className={"status " + state}><i />{children}</span>;
 
 /** What the other reports have to say, one panel each. */
-export function Panels({ r, site, days, alerts, onError }: { r: Report; site: string; days: number; alerts?: Alert[]; onError?(code: string): void }) {
-  const q = query(site, Math.min(days, 90)), { data: i } = useApi<Insights>("insights?" + q, onError), { data: games } = useApi<Games>("games?" + q, onError), { data: goals } = useApi<GoalResult[]>("goals?" + q, onError), { data: stories } = useApi<Story[]>("stories?" + q, onError), { data: words } = useApi<SearchWords>("search?" + q, onError), { data: bots } = useApi<Bots>("bots?" + q, onError), seen = readers(r);
+export function Panels({ r, site, period, alerts, onError }: { r: Report; site: string; period: Period; alerts?: Alert[]; onError?(code: string): void }) {
+  const q = query(site, within(period)), { data: i } = useApi<Insights>("insights?" + q, onError), { data: games } = useApi<Games>("games?" + q, onError), { data: goals } = useApi<GoalResult[]>("goals?" + q, onError), { data: stories } = useApi<Story[]>("stories?" + q, onError), { data: words } = useApi<SearchWords>("search?" + q, onError), { data: bots } = useApi<Bots>("bots?" + q, onError), seen = readers(r);
   const read = i?.pages.filter(p => p.most !== null).slice(0, 5), v = r.totals.visits, ai = r.sources.filter(s => s.kind === "ai"), fromAi = ai.reduce((a, s) => a + s.n, 0), sum = (k: "starts" | "ends") => games?.reduce((a, g) => a + g[k], 0) ?? 0;
   const views = i?.pages.reduce((a, p) => a + p.n, 0) ?? 0, most = views ? i!.pages.reduce((a, p) => a + (p.most ?? 0) * p.n, 0) / views : null, lcp = i?.speed.lcp ?? null, wrong = i?.stuck.reduce((a, s) => a + s.rage + s.dead, 0) ?? 0, latest = alerts?.[0];
   return <div className="panels">
