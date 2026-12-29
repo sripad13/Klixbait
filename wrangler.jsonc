@@ -20,7 +20,7 @@
   "vars": { "TIME_OFFSET": 330, "DAILY_READS": 5000000, "GOOGLE_LOGIN": "off", "SITES": { "site_work": "https://work.falsewinger.com", "site_seo": { "origin": "https://seo.falsewinger.com", "part_of": "site_work" }, "site_plan": { "origin": "https://plan.falsewinger.com", "part_of": "site_work" }, "site_sportzine": "https://thesportzine.com", "site_games": { "origin": "https://games.thesportzine.com", "part_of": "site_sportzine" }, "site_fpl": { "origin": "https://fpl.thesportzine.com", "part_of": "site_sportzine" } } },
   // The dashboard and the tracker script (/k.js), built by every deploy.
   "build": { "command": "pnpm -w run build:site" },
-  "assets": { "directory": "apps/dashboard/dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/health"] },
+  "assets": { "directory": "apps/dashboard/dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/health", "/mcp", "/oauth/*", "/.well-known/oauth-*"] },
   "ratelimits": [{ "name": "LOGIN_LIMIT", "namespace_id": "4801", "simple": { "limit": 5, "period": 60 } }, { "name": "GUEST_LIMIT", "namespace_id": "4802", "simple": { "limit": 120, "period": 60 } }],
   // One timer for the hourly check and the daily clean-up: the free plan has 5 per account, and they are shared.
   "triggers": { "crons": ["41 * * * *"] },

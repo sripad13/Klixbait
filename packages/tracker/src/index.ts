@@ -2,9 +2,9 @@
 import { region } from "./region";
 export type KlixbaitOptions = { site: string; endpoint: string; debug?: boolean };
 /** What one page view was like, sent when it ends. It carries no session id. */
-type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; next?: string };
+type Leave = { v: 1; id: string; site: string; url: string; path: string; scroll: number; seconds: number; lcp?: number; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; next?: string; post?: string };
 const MAX_TAPS = 40, MAX_STUCK = 10;
-type EventPayload = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; by?: "input" | "stay" | "quiet" | "auto"; back?: number };
+type EventPayload = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; by?: "input" | "stay" | "quiet" | "auto"; back?: number; post?: string };
 const SESSION_KEY = "__klixbait_session";
 const LIFE_KEY = "__klixbait_life", LAST_KEY = "__klixbait_last", STAY_MS = 5000;
 const SESSION_TTL = 30 * 60 * 1000;
@@ -25,6 +25,8 @@ function cleanUrl(raw: string, keepParams: boolean): string | undefined {
     const s = out.toString(); return s.length <= 2048 ? s : undefined;
   } catch { return undefined; }
 }
+/** The tag of a link made in Kliqbaits. It names the post, not the reader, and is forgotten with the page. */
+const post = (() => { try { return /^kb-[a-z0-9]{6}$/.exec(new URLSearchParams(location.search).get("utm_campaign") ?? "")?.[0]; } catch { return undefined; } })();
 let fresh = false;
 function getSession(): string {
   try {
@@ -130,7 +132,7 @@ export class Klixbait {
     // A game's own taps would drown out the rest of the page.
     if (name === "game_start") this.playing = true; else if (name === "game_end") this.playing = false;
     if (!name || name.length > 80 || !url || location.pathname.length > 1024) return;
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: place(location.pathname), properties: safeProperties(properties) });
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "custom", name, session: this.session, ts: Date.now(), url, path: place(location.pathname), properties: safeProperties(properties), post });
   }
   page(): void { this.trackPage(); }
   private trackPage(): void {
@@ -138,7 +140,7 @@ export class Klixbait {
     const at = location.pathname + "?" + (url?.split("?")[1] ?? "");
     if (!url || at === this.lastUrl || location.pathname.length > 1024) return;
     const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = at; this.playing = false;
-    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: place(location.pathname), scroll: 0, seconds: 0, taps: [], rage: [], dead: [] }; this.near = [];
+    this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: place(location.pathname), scroll: 0, seconds: 0, taps: [], rage: [], dead: [], post: first ? post : undefined }; this.near = [];
     this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
     this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: place(location.pathname), referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: place(location.pathname) === location.pathname ? document.title.slice(0, 200) : undefined, properties: first ? pageInfo() : undefined, back: this.back }); this.back = undefined;
   }

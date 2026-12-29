@@ -14,7 +14,7 @@ const SITE = "https://a.example", GAMES = "https://g.example", SITES = { site_a:
 const NOW = Date.UTC(2026, 11, 28, 6), HOUR = 3_600_000, DAY = 24 * HOUR;
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_events", "0002_context", "0003_insights", "0004_history", "0005_signals", "0006_accounts", "0007_import", "0008_summaries"]) db.exec(readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), "utf8"));
+  for (const f of ["0001_events", "0002_context", "0003_insights", "0004_history", "0005_signals", "0006_accounts", "0007_import", "0008_summaries", "0009_posts"]) db.exec(readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), "utf8"));
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async () => /^\s*INSERT/.test(sql) ? (db.prepare(sql).run(...args as never[]), { results: [] }) : { results: db.prepare(sql).all(...args as never[]).map(r => ({ ...r })) },

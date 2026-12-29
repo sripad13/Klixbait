@@ -3,6 +3,7 @@ import { originOf, rootOf } from "./index.ts";
 import { addDays, dayOf, dayStart } from "./day.ts";
 import { daysReport } from "./history.ts";
 import { onePageTotals } from "./reading.ts";
+import { why } from "./posts.ts";
 import { HUMAN, markOwn, PAGE, SITES } from "./report.ts";
 import type { Alert, Goal, GoalResult, PageDetail, Report, Shared } from "./types.ts";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -108,8 +109,11 @@ export async function check(env: Pick<Env, "DB" | "ALERT_URL" | "SITES">, sites:
     if (r.usual >= 10 && r.now === 0) found.push({ id: `silent ${r.site_id} ${day}`, kind: "silent", title: `No visits from ${r.host} for 6 hours`, detail: `There are usually about ${n.format(Math.round(r.usual))} views at this time. Check that the site is up and still has the Kliqbaits line.` });
     else if (r.usual >= 40 && r.now < r.usual * 0.35) found.push({ id: `drop ${r.site_id} ${day}`, kind: "drop", title: `${r.host} is much quieter than usual`, detail: `${views(r.now)} in 6 hours, against about ${n.format(Math.round(r.usual))} normally.` });
   }
-  for (const r of hot.filter(h => h.now > 4 * (usual?.get(h.site_id + h.path) ?? 0)).slice(0, 3))
-    found.push({ id: `rise ${day} ${r.name}`.slice(0, 400), kind: "rise", title: "A page is taking off", detail: `${r.name} had ${views(r.now)} in the last hour.` });
+  for (const r of hot.filter(h => h.now > 4 * (usual?.get(h.site_id + h.path) ?? 0)).slice(0, 3)) {
+    // Said once a day per page, so the reason is only looked up for a new one.
+    const id = `rise ${day} ${r.name}`.slice(0, 400); if ((await db.prepare("SELECT 1 FROM alerts WHERE site_id = ? AND id = ?").bind(sites[0], id).all()).results.length) continue;
+    found.push({ id, kind: "rise", title: "A page is taking off", detail: `${r.name} had ${views(r.now)} in the last hour. ${await why(db, sites[0]!, rootOf(env.SITES, sites[0]!), r.site_id, r.path, now)}`.trim() });
+  }
   const time = new Date(now);
   if (time.getUTCDay() === 1 && time.getUTCHours() === 3) {
     const r = await daysReport(db, sites, hosts, 7, offset, dayStart(today, offset) - 1), t = r.totals, was = r.previous.visits, p = was ? Math.round((t.visits - was) / was * 100) : undefined;
