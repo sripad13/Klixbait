@@ -78,6 +78,8 @@ export const PROBLEMS: Record<string, string> = {
   no_share: "This link doesn't work any more. Ask the person who sent it for a new one.", unknown_page: "No one opened this page in this period. Try a longer one.", too_many_goals: "You have 20 goals. Remove one to add another.",
   bad_note: "Pick a day and write a note of up to 140 letters.", too_many_notes: "You have 300 notes. Remove one to add another.",
   push_failed: "The alert service didn't accept this device. Try again in a minute.", too_many_devices: "20 devices already get alerts. Turn one off first.", bad_device: "This browser's alert service isn't supported.",
+  bad_page: "That page isn't on one of your sites. Paste its full link, or pick it from the list.", bad_post: "Choose where you'll post it, and keep the note under 80 letters.", too_many_posts: "You have 500 links. Remove one to make another.",
+  bad_wish: "The app that sent you here left something out, or the request is too old. Start again from the app.", too_many_connections: "You have 20 connections. Remove one first.",
   bad_goal: "Fill in both fields. An action name can have up to 80 letters.", bad_name: "Give the link a name of up to 60 letters.",
 };
 export const problem = (code: string) => PROBLEMS[code] ?? "Something went wrong on the server. Try again.";

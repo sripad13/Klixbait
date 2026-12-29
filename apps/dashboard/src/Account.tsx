@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { api, SAMPLE, useApi, type ApiError, type Me, type Member } from "./data";
 import { ago, Empty, problem, Section, Waiting } from "./ui";
@@ -17,7 +17,7 @@ async function stretch(email: string, password: string): Promise<string> {
 const Mark = () => <a className="brand" href="#"><img src={logo} alt="" width="46" height="46" /><span>Kliqbaits</span></a>;
 
 /** `first`: why an earlier try came back, from the address. */
-export function SignIn({ up, first, onDone }: { up: boolean; first?: string; onDone(): void }) {
+export function SignIn({ up, first, onDone, note }: { up: boolean; first?: string; onDone(): void; note?: ReactNode }) {
   const [options, setOptions] = useState<Options>(), [error, setError] = useState(first), [busy, setBusy] = useState(false), full = up && options?.left === 0;
   useEffect(() => { signInOptions().then(setOptions, (e: ApiError) => setError(e.code)); }, []); useEffect(() => setError(first), [up, first]);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -26,7 +26,7 @@ export function SignIn({ up, first, onDone }: { up: boolean; first?: string; onD
     setBusy(true); try { await api(up ? "signup" : "signin", { method: "POST", body: JSON.stringify({ email, key: await stretch(email, password) }) }); onDone(); } catch (x) { setError((x as ApiError).code ?? "server"); setBusy(false); }
   };
   const other = (name: string, path: string) => SAMPLE ? <button type="button" className="with" onClick={onDone}>Continue with {name}</button> : <a className="with" href={path}>Continue with {name}</a>;
-  return <main className="login night"><form onSubmit={e => void submit(e)}><Mark /><h1>{up ? "Add your site" : "Sign in"}</h1>
+  return <main className="login night"><form onSubmit={e => void submit(e)}><Mark /><h1>{up ? "Add your site" : "Sign in"}</h1>{note && <p className="login-note first">{note}</p>}
     {full ? <><p className="login-note">All three places are taken for now. If you already have an account, sign in.</p><a className="primary" href="#login">Sign in</a></> : <>
       {(options?.google || options?.apple) && <><div className="withs">{options.google && other("Google", "/api/google/login")}{options.apple && other("Apple", "/api/apple/login")}</div><p className="or"><span>or with email</span></p></>}
       <label htmlFor="email">Email</label><input id="email" name="email" type="email" autoComplete="email" required maxLength={200} aria-describedby="problem" />

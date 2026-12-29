@@ -21,6 +21,11 @@ export type Games = { name: string; visits: number; players: number; starts: num
 export type Goal = { id: string; name: string; kind: "event" | "page"; target: string };
 export type GoalResult = Goal & { visits: number; reached: number; sources: (Count & { visits: number })[] };
 export type Alert = { id: string; at: number; kind: string; title: string; detail: string };
+/** A link made for one post. `id` is its utm_campaign, `place` its utm_source. */
+export type Post = { id: string; page: string; place: string; note: string | null; created: number };
+export type PostResult = Post & { link: string; visits: number; starts: number; seconds: number | null; most: number | null };
+/** An AI assistant that may read the figures. */
+export type Connection = { id: string; name: string; host: string; created: number; used: number | null };
 export type Share = { id: string; name: string; created: number };
 export type Shared = { site: string; name: string; report: Report };
 type Seen = { n: number; /** percent of readers who got to each percent of the page, 0 to 100 */ reach: number[]; taps: [number, number][]; rage: [number, number][]; dead: [number, number][]; seconds: number | null };

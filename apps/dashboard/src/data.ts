@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word } from "../../ingest/src/types";
+import type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Connection, PostResult, Report, SearchWords, Share, Shared, Story, Word } from "../../ingest/src/types";
 import { isLive, type Period } from "./Period";
 import { sampleData, sampleReport, useSampleVisitors } from "./sample";
-export type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Report, SearchWords, Share, Shared, Story, Word };
+export type { Alert, Bots, Games, Goal, GoalResult, Group, ImportState, Insights, LiveVisitor, Me, Member, Note, PageDetail, Connection, PostResult, Report, SearchWords, Share, Shared, Story, Word };
 export type Site = { id: string; name: string };
 /** `vite build --mode sample` makes a build that never calls the API. */
 export const SAMPLE = import.meta.env.MODE === "sample";

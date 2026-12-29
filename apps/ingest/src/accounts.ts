@@ -66,10 +66,10 @@ export async function removeSite(db: D1Database, user: string): Promise<void> {
   const site = (await account(db, user))?.site; if (!site) return;
   // The site first: from then on nothing new is taken in for it.
   await db.prepare("DELETE FROM user_sites WHERE user_id = ?").bind(user).run(); forget();
-  await db.batch([...["events", "leaves", "daily", "notes", "goals", "alerts", "shares", "ga_stories", "reading"].map(t => db.prepare(`DELETE FROM ${t} WHERE site_id = ?`).bind(site)), db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?)").bind("google:" + user, "ga:" + user, "history:" + site)]);
+  await db.batch([...["events", "leaves", "daily", "notes", "goals", "alerts", "shares", "ga_stories", "reading", "posts"].map(t => db.prepare(`DELETE FROM ${t} WHERE site_id = ?`).bind(site)), db.prepare("DELETE FROM settings WHERE key IN (?, ?, ?)").bind("google:" + user, "ga:" + user, "history:" + site)]);
 }
 export async function removeUser(db: D1Database, user: string): Promise<void> {
-  await removeSite(db, user); await db.batch([db.prepare("DELETE FROM push WHERE owner = ?").bind(user), db.prepare("DELETE FROM users WHERE id = ?").bind(user)]);
+  await removeSite(db, user); await db.batch([db.prepare("DELETE FROM push WHERE owner = ?").bind(user), db.prepare("DELETE FROM connections WHERE owner = ?").bind(user), db.prepare("DELETE FROM users WHERE id = ?").bind(user)]);
 }
 export const people = async (db: D1Database) => (await db.prepare("SELECT u.id, u.email, u.verified, u.provider, u.created, s.origin FROM users u LEFT JOIN user_sites s ON s.user_id = u.id ORDER BY u.created").all()).results;
 const named = (sites: Record<string, Site>) => Object.entries(sites).filter(([, s]) => typeof s === "string").map(([id, s]) => ({ id, name: new URL(originOf(s)).host }));

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, ChartNoAxesColumn, ChevronDown, CircleUser, Ellipsis, FileText, Gamepad2, History, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Share2, Sun, Target, Users } from "lucide-react";
+import { Activity, Bot, ChartNoAxesColumn, ChevronDown, CircleUser, Ellipsis, FileText, Gamepad2, History, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Send, Share2, Sun, Target, Users } from "lucide-react";
 import { api, ApiError, getMe, minutesEast, SAMPLE, useApi, useReport, type Alert, type Me, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
 import { hasImported, shownNotes, shownSeries, Trend, type Metric } from "./Trend";
@@ -11,6 +11,8 @@ import { AudienceView, CompareView, GamesView, GoalsView, HealthView, PagesView,
 import { readers, SearchView, StoriesView } from "./signals";
 import { AccountView, AddSite, SignIn } from "./Account";
 import { HistoryView } from "./History";
+import { PostsView } from "./Posts";
+import { Allow, AssistantsView } from "./Assistants";
 import PageView from "./PageView";
 import { against, isPeriod, PeriodPick, within, type Period } from "./Period";
 import logo from "/icon.svg";
@@ -18,19 +20,20 @@ import logo from "/icon.svg";
 const Landing = lazy(() => import("./Landing"));
 const Live = lazy(() => import("./Live"));
 const Realtime = lazy(() => import("./realtime/Realtime"));
-const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", stories: "Stories", games: "Games", goals: "Goals", sources: "Sources", search: "Search", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", history: "History", account: "Account", more: "More" } as const;
+const VIEWS = { overview: "Overview", realtime: "Live", pages: "Pages", stories: "Stories", games: "Games", goals: "Goals", sources: "Sources", posts: "Posts", search: "Search", audience: "Audience", compare: "Compare", health: "Health", sharing: "Sharing", history: "History", assistants: "Ask AI", account: "Account", more: "More" } as const;
 type View = keyof typeof VIEWS;
-const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, stories: Newspaper, search: Search, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, history: History, account: CircleUser, more: Ellipsis };
-const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", stories: "How each new story starts, against your usual", search: "What people search for on Google before they open your pages", audience: "Countries, devices, returning readers and suspected bots", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor", history: "Past visits from Google Analytics", account: "Who can sign in, and to what" };
+const ICONS: Record<View, typeof Radio> = { overview: ChartNoAxesColumn, realtime: Radio, pages: FileText, stories: Newspaper, search: Search, games: Gamepad2, goals: Target, sources: Route, audience: Users, compare: Scale, health: Activity, sharing: Share2, history: History, posts: Send, assistants: Bot, account: CircleUser, more: Ellipsis };
+const ABOUT: Partial<Record<View, string>> = { goals: "What you want visitors to do, and which sources bring them", pages: "Every page, how far people read it, and its heatmap", games: "Starts, finishes, replays and shares", sources: "Where visits come from, with AI assistants", posts: "Which post, message or newsletter brought the readers", assistants: "Ask Claude or ChatGPT about your figures", stories: "How each new story starts, against your usual", search: "What people search for on Google before they open your pages", audience: "Countries, devices, returning readers and suspected bots", compare: "Sections, authors and folders side by side", health: "Alerts, loading speed and broken links", sharing: "A view-only report for a sponsor", history: "Past visits from Google Analytics", account: "Who can sign in, and to what" };
 /** Five in the top bar; the rest open from "More", grouped by the question they answer. */
-const NAV: View[] = ["overview", "realtime", "pages", "games", "sources"], REST: [string, View[]][] = [["Content", ["stories", "compare", "goals"]], ["Readers", ["search", "audience"]], ["Site", ["health", "sharing", "history", "account"]]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
+const NAV: View[] = ["overview", "realtime", "pages", "games", "sources"], REST: [string, View[]][] = [["Content", ["stories", "compare", "goals"]], ["Readers", ["posts", "search", "audience"]], ["Site", ["health", "assistants", "sharing", "history", "account"]]], BAR: View[] = ["overview", "realtime", "pages", "games", "more"];
 const OLD: Record<string, View> = { traffic: "sources", ai: "sources", content: "pages" };
 /** Built on visits alone, so they can show more than three months. */
 const YEAR_VIEWS: View[] = ["overview", "pages", "sources", "audience"];
-type Place = { view: View; part?: string; page?: string; share?: string };
+type Place = { /** the page to make a link for */ post?: string; view: View; part?: string; page?: string; share?: string };
 function here(): Place {
   const h = location.hash.slice(1); if (h.startsWith("share=")) return { view: "overview", share: h.slice(6) };
   if (h.startsWith("page=")) try { return { view: "pages", page: decodeURIComponent(h.slice(5)) }; } catch { /* not a page */ }
+  if (h.startsWith("posts=")) try { return { view: "posts", post: decodeURIComponent(h.slice(6)) }; } catch { /* not a page */ }
   if (h === "bots") return { view: "audience", part: "bots" };
   return { view: Object.hasOwn(VIEWS, h) ? h as View : OLD[h] ?? "overview" };
 }
@@ -124,15 +127,16 @@ function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: str
   if (view === "realtime") return <Suspense fallback={<div className="loading">Loading the map</div>}><Realtime site={site.name} siteId={site.id} onBack={() => { location.hash = "overview"; }} onError={onError} /></Suspense>;
   const link = (v: View, current: boolean) => { const Icon = ICONS[v]; return <a key={v} href={"#" + v} aria-current={current ? "page" : undefined}><Icon /><span>{VIEWS[v]}</span>{fresh && (v === "health" || v === "more") && <i className="new" aria-label="New alerts" />}</a>; };
   const props = { site: siteId, period, r: r!, onError }, body = () => {
-    if (view === "more") return <ul className="more-list">{(["stories", "goals", "sources", "search", "audience", "compare", "health", "sharing", "history", "account"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
+    if (view === "more") return <ul className="more-list">{(["sources", "posts", "stories", "goals", "search", "audience", "compare", "health", "assistants", "sharing", "history", "account"] as View[]).map(v => { const Icon = ICONS[v]; return <li key={v}><a href={"#" + v}><Icon /><span><strong>{VIEWS[v]}{v === "health" && fresh && <i className="new" aria-label="New alerts" />}</strong><small>{ABOUT[v]}</small></span></a></li>; })}{!SAMPLE && <li><button onClick={onSignOut}><LogOut /><span><strong>Sign out</strong></span></button></li>}</ul>;
     if (view === "account") return <AccountView me={me} onError={onError} onChange={onChange} onSignOut={onSignOut} />;
+    if (view === "assistants") return <AssistantsView onError={onError} />;
     if (view === "sharing") return <SharingView {...props} />;
     if (view === "history") return <HistoryView key={siteId} site={siteId} onError={onError} onDone={retry} />;
     if (page !== undefined) return <PageView key={siteId + page} site={siteId} period={period} name={page} onError={onError} pick={<PeriodPick value={period} onChange={setPeriod} long={false} />} />;
     if (!r) return <Waiting error={error} retry={retry} what="your report" />;
     if (never) return <Install site={site} change={me.owner ? undefined : () => void api("site", { method: "DELETE" }).then(onChange, (e: ApiError) => onError(e.code))} />;
     switch (view) {
-      case "pages": return <PagesView {...props} />; case "stories": return <StoriesView {...props} />; case "search": return <SearchView {...props} />; case "games": return <GamesView {...props} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
+      case "pages": return <PagesView {...props} />; case "stories": return <StoriesView {...props} />; case "search": return <SearchView {...props} />; case "games": return <GamesView {...props} />; case "posts": return <PostsView {...props} first={place.post} />; case "goals": return <GoalsView {...props} />; case "sources": return <SourcesView {...props} />;
       case "audience": return <AudienceView {...props} />; case "compare": return <CompareView {...props} />; case "health": return <HealthView {...props} alerts={alerts} />; default: return <Panels r={r} site={siteId} period={period} alerts={alerts} onError={onError} />;
     }
   };
@@ -147,7 +151,7 @@ function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: str
     <main aria-busy={!report} className={report || !r ? undefined : "stale"}>
       {hero && <Hero r={r} period={period} setPeriod={setPeriod} site={site} onError={onError} />}
       <div className="main">
-        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && view !== "history" && view !== "account" && <PeriodPick value={period} onChange={setPeriod} long={year} />}</div>}
+        {!hero && page === undefined && <div className="title"><div><h1>{VIEWS[view]}</h1>{ABOUT[view] && <p>{ABOUT[view]}</p>}</div>{view !== "more" && view !== "sharing" && view !== "assistants" && view !== "history" && view !== "account" && <PeriodPick value={period} onChange={setPeriod} long={year} />}</div>}
         {body()}
       </div>
     </main>
@@ -155,25 +159,29 @@ function Shell({ me, onError, onChange, onSignOut }: { me: Me; onError(code: str
 }
 
 /** What a signed-out visitor asked for: the front page, or a way in. An address inside the dashboard asks to sign in first. */
-function Door({ onDone, error }: { onDone(): void; error?: string }) {
+function Door({ onDone, error, asked }: { onDone(): void; error?: string; /** an assistant is waiting for an answer */ asked?: boolean }) {
   const [hash, setHash] = useState(() => location.hash.slice(1)); useEffect(() => { const f = () => { setHash(location.hash.slice(1)); if (/^(login|signup|owner)/.test(location.hash.slice(1))) scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const done = () => { location.hash = "overview"; onDone(); };
   if (hash === "owner" || error === "not_configured") return <Login first={error} onDone={done} />;
+  if (asked && hash !== "signup" && !hash.startsWith("login=")) return <SignIn up={false} first={error} onDone={done} note={<>Sign in, then decide what the assistant may see. <a href="#owner">Owner login</a></>} />;
   if (hash === "signup" || hash.startsWith("login") || Object.hasOwn(VIEWS, hash) || hash.startsWith("page=")) return <SignIn up={hash === "signup"} first={hash.startsWith("login=") ? hash.slice(6) : error} onDone={done} />;
   return <Suspense fallback={<div className="loading night">Loading</div>}><Landing /></Suspense>;
 }
 
+/** What an assistant asks for, from the address. */
+const asks = () => { const h = location.hash.slice(1); if (!h.startsWith("allow=")) return undefined; try { return decodeURIComponent(h.slice(6)); } catch { return undefined; } };
 export default function App() {
   // The front page shows at once to anyone who wasn't signed in here before, while the server is asked.
-  const [secret, setSecret] = useState(() => here().share), [me, setMe] = useState<Me>(), [gate, setGate] = useState<{ error?: string } | undefined>(() => SAMPLE ? /^#?($|login|signup|owner)/.test(location.hash) ? {} : undefined : recall("in") ? undefined : {});
-  useEffect(() => { const f = () => setSecret(here().share); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  const [ask, setAsk] = useState(asks), [secret, setSecret] = useState(() => here().share), [me, setMe] = useState<Me>(), [gate, setGate] = useState<{ error?: string } | undefined>(() => SAMPLE ? /^#?($|login|signup|owner)/.test(location.hash) ? {} : undefined : recall("in") ? undefined : {});
+  useEffect(() => { const f = () => { setSecret(here().share); setAsk(old => asks() ?? old); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const load = useCallback(() => { getMe().then(m => { remember("in", "1"); setMe(m); setGate(undefined); }, (e: ApiError) => { setMe(undefined); setGate({ error: e.code === "signed_out" ? undefined : e.code }); }); }, []);
   useEffect(() => { if (!secret && !(SAMPLE && gate)) load(); }, [load, secret]);
   const onError = useCallback((code: string) => { if (code === "signed_out") { remember("in", ""); setMe(undefined); setGate({}); } }, []);
   const out = () => { const left = () => { remember("in", ""); location.hash = ""; setMe(undefined); setGate({}); }; if (SAMPLE) return left(); void api("logout", { method: "POST" }).then(left, () => {}); };
   if (secret) return <SharedReport secret={secret} />;
-  if (gate) return <Door onDone={load} error={gate.error} />;
+  if (gate) return <Door onDone={load} error={gate.error} asked={ask !== undefined} />;
   if (!me) return <div className="loading">Loading</div>;
+  if (ask !== undefined) return <Allow ask={ask} onDone={() => { setAsk(undefined); location.hash = "overview"; }} />;
   if (!me.sites.length) return <AddSite me={me} onDone={load} onSignOut={out} />;
   return <Shell key={me.sites[0]!.id} me={me} onError={onError} onChange={load} onSignOut={out} />;
 }

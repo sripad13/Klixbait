@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, Link2 } from "lucide-react";
 import { PageName } from "./PageName";
 import { pageLabel } from "./pages";
 import { query, SAMPLE, useApi, type PageDetail } from "./data";
@@ -45,7 +45,7 @@ export default function PageView({ site, period, name, onError, pick }: { site: 
   const which = device ?? (p.phone.n >= p.wide.n ? "phone" : "wide"), seen = p[which], n = p.phone.n + p.wide.n, most = n ? (p.phone.reach[75]! * p.phone.n + p.wide.reach[75]! * p.wide.n) / n : null;
   const seconds = n ? ((p.phone.seconds ?? 0) * p.phone.n + (p.wide.seconds ?? 0) * p.wide.n) / n : null, left = p.after.find(a => a.name === null)?.n ?? 0, steps = p.after.reduce((a, x) => a + x.n, 0);
   return <>{back}
-    <h1 className="page-name">{pageLabel(p.name, p.title)}</h1><a className="page-url" href={p.url} target="_blank" rel="noreferrer">{p.url.replace("https://", "")}<ExternalLink /></a>
+    <h1 className="page-name">{pageLabel(p.name, p.title)}</h1><a className="page-url" href={p.url} target="_blank" rel="noreferrer">{p.url.replace("https://", "")}<ExternalLink /></a><a className="more make" href={"#posts=" + encodeURIComponent(name)}><Link2 />Make a link for a post</a>
     <Figures items={[["Views", num.format(p.views)], ["Visits", num.format(p.visits)], ["Avg time on the page", length(seconds)], ["Read most of it", most === null ? "–" : `${Math.round(most)}%`]]} />
     <Section title="Heatmap" note={`From ${num.format(seen.n)} ${seen.n === 1 ? "view" : "views"} on ${which === "phone" ? "phones" : "laptops and tablets"}.${seen.n < 30 ? " With so few, treat it as a first hint." : ""}`}
       aside={<div className="picks"><Choice label="What to show" value={mode} onChange={setMode} options={[["scroll", "Scroll"], ["taps", "Taps"], ["stuck", "Wrong taps"]]} /><Choice label="Device" value={which} onChange={setDevice} options={[["phone", "Phones"], ["wide", "Laptops"]]} /></div>}>
