@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, Bot, ChartNoAxesColumn, ChevronDown, CircleUser, Ellipsis, FileText, Gamepad2, History, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Send, Share2, Sun, Target, Users } from "lucide-react";
-import { api, ApiError, getMe, minutesEast, SAMPLE, useApi, useReport, type Alert, type Me, type Note, type Report, type Shared, type Site } from "./data";
+import { Activity, ArrowUpRight, Bot, ChartNoAxesColumn, ChevronDown, CircleUser, Ellipsis, FileText, Gamepad2, History, LogOut, Moon, Newspaper, Radio, Route, Scale, Search, Send, Share2, Sun, Target, Users } from "lucide-react";
+import { api, ApiError, getMe, minutesEast, SAMPLE, useApi, useReport, useVisitors, type Alert, type Me, type Note, type Report, type Shared, type Site } from "./data";
 import { recall, remember, useDark } from "./prefs";
 import { hasImported, shownNotes, shownSeries, Trend, type Metric } from "./Trend";
 import { Notes } from "./Notes";
@@ -40,7 +40,6 @@ function here(): Place {
 
 const Kpi = ({ name, children, title }: { name: string; children: ReactNode; title?: string }) => <div title={title}><dt>{name}</dt><dd>{children}</dd></div>;
 const HeroList = ({ title, items, go }: { title: string; items: Item[]; go?: string }) => <section><h2>{go ? <a href={go}>{title}</a> : title}</h2><ol>{items.map(i => <li key={i.key}>{i.href ? <a href={i.href}>{i.label}</a> : <span>{i.label}</span>}<b>{num.format(i.n)}</b></li>)}</ol></section>;
-/** The headline: how many came, set over the globe they came from. `site` is missing in a shared report, which has no live map and no links. */
 /** Why there is no comparison, if there is none. */
 function Alone({ r, began, link }: { r: Report; began?: number; link: boolean }) {
   const day = (x: number, more: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...more }).format(x);
@@ -48,18 +47,23 @@ function Alone({ r, began, link }: { r: Report; began?: number; link: boolean })
   if (r.since) return <span>No comparison: your history starts on {day(Date.parse(r.since + "T12:00:00"), { year: "numeric" })}</span>;
   return <span>{began ?? r.began ? `Tracking started on ${day((began ?? r.began)!)}` : "Comparisons start once there is an earlier period"}{link && <>. <a href="#history">Add earlier visits</a></>}</span>;
 }
+/** Everyone on the site now, over the globe they are on. */
+function OnSite({ site }: { site: string }) {
+  const people = useVisitors(site, useCallback(() => {}, [])), n = people?.length;
+  return <><Suspense fallback={null}><Live people={people} /></Suspense>
+    <div className="hero-top"><strong className="count">{n === undefined ? "–" : num.format(n)}</strong><h1><a href="#realtime"><i className={n ? "dot" : "dot off"} />On the site now<ArrowUpRight /></a></h1></div></>;
+}
+/** The headline: who is here now, then the visits of the chosen period. `site` is missing in a shared report, which has no live map and leads with its visits. */
 function Hero({ r, period, setPeriod, site, onError }: { r: Report; period: Period; setPeriod(p: Period): void; site?: Site; onError?(code: string): void }) {
   const [metric, setMetric] = useState<Metric>("visits"), label = useLabel(), t = r.totals, was = r.previous, { began } = shownSeries(r);
   const perVisit = t.visits ? t.views / t.visits : null, before = was.visits ? was.views / was.visits : null, up = t.visits >= was.visits;
   const seen = readers(r), times = (name: string) => r.events.find(e => e.name === name)?.n ?? 0, played = times("game_start");
   const pages = r.pages.slice(0, 6).map(p => ({ key: p.name, label: <span>{label(p.name)}</span>, n: p.n, href: site && pageLink(p.name) }));
+  const pick = <PeriodPick value={period} onChange={setPeriod} sentence />;
+  const verdict = <p className="verdict">{was.visits ? <b className={up ? "" : "down"}>{up ? "Up" : "Down"} {Math.abs((t.visits - was.visits) / was.visits * 100).toFixed(1)}% on {against(period)}</b> : <Alone r={r} began={began} link={!!site} />}{r.lastYear && <span>{t.visits >= r.lastYear.visits ? "Up" : "Down"} {Math.abs((t.visits - r.lastYear.visits) / r.lastYear.visits * 100).toFixed(0)}% on last year</span>}</p>;
   return <section className={"hero night" + (site ? "" : " alone")}>
-    {site && <Suspense fallback={null}><Live site={site.id} /></Suspense>}
-    <div className="hero-top">
-      <strong className="count">{num.format(t.visits)}</strong>
-      <div className="when"><h1>Visits</h1><PeriodPick value={period} onChange={setPeriod} sentence /></div>
-      <p className="verdict">{was.visits ? <b className={up ? "" : "down"}>{up ? "Up" : "Down"} {Math.abs((t.visits - was.visits) / was.visits * 100).toFixed(1)}% on {against(period)}</b> : <Alone r={r} began={began} link={!!site} />}{r.lastYear && <span>{t.visits >= r.lastYear.visits ? "Up" : "Down"} {Math.abs((t.visits - r.lastYear.visits) / r.lastYear.visits * 100).toFixed(0)}% on last year</span>}</p>
-    </div>
+    {site ? <OnSite site={site.id} /> : <div className="hero-top"><strong className="count">{num.format(t.visits)}</strong><div className="when"><h1>Visits</h1>{pick}</div>{verdict}</div>}
+    {site && <div className="hero-visits"><div className="hero-pill"><span><b>{num.format(t.visits)}</b> {t.visits === 1 ? "visit" : "visits"}</span>{pick}</div>{verdict}</div>}
     <dl className="hero-kpis">
       <Kpi name="Page views">{num.format(t.views)}<Change now={t.views} before={was.views} /></Kpi>
       <Kpi name="Pages per visit">{perVisit === null ? "–" : perVisit.toFixed(1)}<Change now={perVisit} before={before} /></Kpi>
