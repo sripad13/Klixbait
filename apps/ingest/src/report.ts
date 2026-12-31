@@ -6,8 +6,8 @@ export const LIVE_MS = 10 * 60_000;
 export const SITES = "site_id IN (SELECT value FROM json_each(?1))";
 export const PAGE = "CASE WHEN site_id = json_extract(?1, '$[0]') THEN path ELSE replace(origin, 'https://', '') || path END";
 
-/** Visits that look automated are counted on their own (bots.ts); "quiet" ones are too new to judge. */
-export const HUMAN = "(bot IS NULL OR bot = 'quiet')";
+/** Visits that look automated are counted on their own (bots.ts); "quiet" ones have shown no sign of life yet and join once they do. */
+export const HUMAN = "bot IS NULL";
 export const READER = "CASE WHEN back IS NULL THEN NULL WHEN back < 0 THEN 'new' WHEN back = 0 THEN 'same' WHEN back = 1 THEN 'next' WHEN back <= 7 THEN 'week' WHEN back <= 30 THEN 'month' ELSE 'longer' END";
 
 /** Links from the owner's own addresses (old subdomains, one site to the other) say nothing about who sends people, so they get a kind of their own. */
