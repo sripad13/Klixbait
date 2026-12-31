@@ -21,13 +21,16 @@ import { addPost, isTag, posts } from "./posts.ts";
 import { answer, askToSignIn, connections, disconnect, holder, oauth, wish } from "./connect.ts";
 import { mcp } from "./mcp.ts";
 export interface Env extends AppleEnv { EVENTS_QUEUE: Queue<EventBatchMessage>; DB: D1Database; ASSETS?: Fetcher; LOGIN_LIMIT?: RateLimit; GUEST_LIMIT?: RateLimit; DASHBOARD_PASSWORD?: string; OWNER_EMAIL?: string; ALERT_URL?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_LOGIN?: string; TIME_OFFSET?: number; /** rows the database may read a day; 0 on the paid plan */ DAILY_READS?: number; SITES: Record<string, Site> }
-/** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. */
-export type Site = string | { origin: string; part_of: string };
+/** The one origin that may send events for a site id. With `part_of`, its traffic is reported inside that other site. `name` is shown in place of the address, for a site made of several. */
+export type Site = string | { origin: string; part_of?: string; name?: string };
 export const originOf = (s: Site) => typeof s === "string" ? s : s.origin;
+export const nameOf = (s: Site) => (typeof s === "string" ? undefined : s.name) ?? new URL(originOf(s)).host;
+/** Reported on its own, not inside another site. */
+export const isWhole = (s: Site) => typeof s === "string" || !s.part_of;
 /** An address with and without "www." is the same website. */
 export const fits = (s: Site, origin: string) => originOf(s) === origin || originOf(s) === twin(origin);
 /** The bare address of a site, without "www.". */
-export const rootOf = (sites: Env["SITES"], id: string) => new URL(originOf(sites[id]!)).hostname.replace(/^www\./, "");
+export const rootOf = (sites: Env["SITES"], id: string) => nameOf(sites[id]!).replace(/^www\.|:\d+$/g, "");
 /** The site itself first, then the ones reported inside it. */
 const withParts = (sites: Env["SITES"], id: string) => [id, ...Object.keys(sites).filter(k => { const s = sites[k]!; return typeof s !== "string" && s.part_of === id; })];
 export type EventMessage = { v: 1; id: string; site: string; type: "pageview" | "custom"; name: string; session: string; ts: number; url: string; path: string; referrer?: string; title?: string; properties?: Record<string, string | number | boolean>; receivedAt: number; origin: string; bot?: string; back?: number; post?: string } & Context & Source;
@@ -139,7 +142,7 @@ async function api(request: Request, all: Env, url: URL): Promise<Response> {
     if (!period) return json({ error: "bad_range" }, 400);
     const found = await sharedReport(all.DB, request.headers.get("x-share") || "", id => Object.hasOwn(everyone.SITES, id) ? withParts(everyone.SITES, id) : [], ids => keep(all.DB, { key: `report/${period.key}/${offset}`, ids, from: period.from, fresh: false, who: "link", now, limit }, db => anyReport(everyone, db, ids, period, offset, now))).catch(resting);
     if (found === null) return json({ error: "resting" }, 503);
-    return found ? json({ ...found, site: new URL(originOf(everyone.SITES[found.site]!)).host }) : json({ error: "no_share" }, 404);
+    return found ? json({ ...found, site: nameOf(everyone.SITES[found.site]!) }) : json({ error: "no_share" }, 404);
   }
   if (route === "GET /api/google/login" || route === "GET /api/apple/login") {
     const google = url.pathname.includes("google"); if (!(google ? googleLogin(all) : appleReady(all))) return go(url.origin + "/#login");
@@ -282,7 +285,7 @@ export default {
     await settle(env.DB, Object.keys(env.SITES), event.scheduledTime);
     await rollUp(env.DB, Object.keys(env.SITES), Number(env.TIME_OFFSET ?? 0), event.scheduledTime);
     const awake = new Set<string>();
-    for (const [id, s] of Object.entries(env.SITES)) if (typeof s === "string") {
+    for (const [id, s] of Object.entries(env.SITES)) if (isWhole(s)) {
       const owner = owners.get(id) ?? "";
       // ALERT_URL is the owner's own channel.
       if ((await check(owner ? { DB: env.DB, SITES: env.SITES } : env, withParts(env.SITES, id), event.scheduledTime, Number(env.TIME_OFFSET ?? 0))).length) awake.add(owner);

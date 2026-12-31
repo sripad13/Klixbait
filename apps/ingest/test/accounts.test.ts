@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker from "../src/index.ts";
-import { cleanEmail, siteOrigin } from "../src/accounts.ts";
+import worker, { rootOf } from "../src/index.ts";
+import { cleanEmail, me, siteOrigin } from "../src/accounts.ts";
 import { person } from "../src/oauth.ts";
 
 const SITES = { site_a: "https://a.example", site_g: { origin: "https://games.a.example", part_of: "site_a" } }, PASSWORD = "correct horse battery", K = "ab".repeat(32), HOME = "https://k.example";
@@ -113,4 +113,9 @@ test("Apple login: hidden until its keys are there, then signed the way Apple as
   let sent = ""; const r = await mocked((_u, i) => { sent = String((i!.body as URLSearchParams).get("client_secret")); return Response.json({ id_token: jwt({ iss: "https://appleid.apple.com", aud: "com.k.web", exp: soon(), sub: "ap1", email: "x@privaterelay.appleid.com", email_verified: "true" }) }); }, () => worker.fetch(new Request(HOME + "/api/apple/callback", { method: "POST", headers: { cookie: s.cookies[0]!, "content-type": "application/x-www-form-urlencoded", origin: "https://appleid.apple.com" }, body: new URLSearchParams({ code: "c", state: to.searchParams.get("state")! }) }), w.env));
   assert.equal(r.headers.get("location"), HOME + "/#overview"); assert.deepEqual({ ...w.db.prepare("SELECT provider, verified FROM users").get() }, { provider: "apple", verified: 1 });
   const [h, p, sig] = sent.split(".") as [string, string, string]; assert.equal(JSON.parse(Buffer.from(h, "base64url").toString()).kid, "KEY"); assert.equal(JSON.parse(Buffer.from(p, "base64url").toString()).iss, "TEAM"); assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pair.publicKey, Uint8Array.from(Buffer.from(sig, "base64url")), new TextEncoder().encode(h + "." + p)));
+});
+
+test("a site made of several addresses goes by its own name", () => {
+  const sites = { site_w: { origin: "https://work.b.example", name: "b.example" }, site_blog: { origin: "https://blog.b.example", part_of: "site_w" }, site_a: "https://a.example" };
+  assert.deepEqual(me(sites).sites, [{ id: "site_w", name: "b.example" }, { id: "site_a", name: "a.example" }]); assert.equal(rootOf(sites, "site_w"), "b.example"); assert.equal(rootOf(sites, "site_blog"), "blog.b.example");
 });

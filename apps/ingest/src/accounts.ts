@@ -1,7 +1,7 @@
 // Accounts for people other than the owner: three at most, one site each.
 import { same, sign } from "./auth.ts";
 import type { Env, Site } from "./index.ts";
-import { originOf, rootOf } from "./index.ts";
+import { isWhole, nameOf, originOf, rootOf } from "./index.ts";
 import type { Me } from "./types.ts";
 
 export const MAX_USERS = 3;
@@ -72,7 +72,7 @@ export async function removeUser(db: D1Database, user: string): Promise<void> {
   await removeSite(db, user); await db.batch([db.prepare("DELETE FROM push WHERE owner = ?").bind(user), db.prepare("DELETE FROM connections WHERE owner = ?").bind(user), db.prepare("DELETE FROM users WHERE id = ?").bind(user)]);
 }
 export const people = async (db: D1Database) => (await db.prepare("SELECT u.id, u.email, u.verified, u.provider, u.created, s.origin FROM users u LEFT JOIN user_sites s ON s.user_id = u.id ORDER BY u.created").all()).results;
-const named = (sites: Record<string, Site>) => Object.entries(sites).filter(([, s]) => typeof s === "string").map(([id, s]) => ({ id, name: new URL(originOf(s)).host }));
+const named = (sites: Record<string, Site>) => Object.entries(sites).filter(([, s]) => isWhole(s)).map(([id, s]) => ({ id, name: nameOf(s) }));
 export const me = (sites: Record<string, Site>, a?: Account): Me => a ? { owner: false, email: a.email, verified: !!a.verified, provider: a.provider, sites: named(sites) } : { owner: true, sites: named(sites) };
 
 // People's sites, remembered for half a minute so that counting a visit doesn't cost a lookup each time.

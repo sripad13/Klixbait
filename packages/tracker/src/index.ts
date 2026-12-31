@@ -88,6 +88,8 @@ function pageInfo(): Record<string, string | boolean> | undefined {
   if (gone()) out.missing = true;
   return Object.keys(out).length ? out : undefined;
 }
+/** Titles are left out for masked addresses, and for search results, whose title repeats what someone typed. */
+const titled = () => place(location.pathname) === location.pathname && !/[?&](q|s|query|search)=/i.test(location.search);
 /** True on a "page not found" page. data-found on the script is for sites that serve real pages through theirs. */
 let found = false;
 function gone(): boolean {
@@ -142,7 +144,7 @@ export class Klixbait {
     const first = !this.view; if (!first) { this.leave(); this.lcp = undefined; } this.lastUrl = at; this.playing = false;
     this.view = { v: 1, id: createId(), site: this.site, url: url.split("?")[0]!, path: place(location.pathname), scroll: 0, seconds: 0, taps: [], rage: [], dead: [], post: first ? post : undefined }; this.near = [];
     this.sent = ""; this.shown = 0; this.shownAt = document.hidden ? 0 : Date.now(); setTimeout(() => this.depth(), 100);
-    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: place(location.pathname), referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: place(location.pathname) === location.pathname ? document.title.slice(0, 200) : undefined, properties: first ? pageInfo() : undefined, back: this.back }); this.back = undefined;
+    this.enqueue({ v: 1, id: createId(), site: this.site, type: "pageview", name: "pageview", session: this.session, ts: Date.now(), url, path: place(location.pathname), referrer: document.referrer ? cleanUrl(document.referrer, false) : undefined, title: titled() ? document.title.slice(0, 200) : undefined, properties: first ? pageInfo() : undefined, back: this.back }); this.back = undefined;
   }
   private watchNavigation(): void {
     const onNavigation = () => this.trackPage();
